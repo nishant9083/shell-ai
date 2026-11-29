@@ -31,7 +31,8 @@
     "publish:cli": "npm publish --workspace @shell-ai/cli --access public",
     "publish:core": "npm publish --workspace @shell-ai/core --access public",
     "publish:all": "npm run publish:core && npm run publish:cli",
-    "lint:check": "eslint packages --max-warnings=0"
+    "lint:check": "eslint packages --max-warnings=0",
+    "eval": "npm run eval --workspace @shell-ai/evals --"
   },
   "devDependencies": {
     "@eslint/js": "^9.33.0",

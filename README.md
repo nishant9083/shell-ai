@@ -282,6 +282,18 @@ npm test
 npm run dev
 ```
 
+Packages: `packages/core` (agent loop, providers, tools, memory, MCP, extensions), `packages/cli` (terminal UI, headless mode, commands) and `packages/evals` (benchmark).
+
+### Evaluating models
+`packages/evals` runs the real agent on small fixture repositories and checks the result with scripts the agent cannot see. Tasks cover bug fixes, multi-file renames, adding a feature, creating files, consistent edits, diagnosing a crash, and answering questions from code.
+
+```bash
+npm run eval -- --model qwen3:8b
+npm run eval -- --url http://gpu-box:11434 --model qwen3.5:9b --tasks fix-subtraction,rename-across-files --repeat 3
+```
+
+It reports pass rate, time, model calls, tool calls (and failures) and tokens per task, and writes JSON and Markdown to `packages/evals/results/`. Use it to compare models, or to check that a prompt or tool change actually helps.
+
 ### Publishing
 ```bash
 # Build and test before publishing
