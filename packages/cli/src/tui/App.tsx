@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Box, Static, useStdin, useStdout } from 'ink';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Box, DOMElement, Static, measureElement, useStdin, useStdout } from 'ink';
 import { logger } from '@shell-ai/core';
 
 import {
@@ -82,12 +82,26 @@ export function App({ controller, glyphs, version, cwd }: AppProps) {
         theme,
         glyphs,
         width,
+        rows,
         cwd,
         version,
         reducedMotion: process.env.SHELL_AI_REDUCED_MOTION === '1',
       }),
-    [theme, glyphs, width, cwd, version]
+    [theme, glyphs, width, rows, cwd, version]
   );
+
+  // The live region (everything below the scrollback) is redrawn on every frame. If it
+  // reaches the terminal height, Ink clears the screen and reprints the whole transcript
+  // each frame: the terminal shakes and scrollback jumps. Measure the bottom section
+  // (todos, prompt, dialogs) and give the streaming area only what is left.
+  const bottomRef = useRef<DOMElement>(null);
+  const [bottomHeight, setBottomHeight] = useState(6);
+  useEffect(() => {
+    if (!bottomRef.current) return;
+    const { height } = measureElement(bottomRef.current);
+    if (height !== bottomHeight) setBottomHeight(height);
+  });
+  const liveHeight = rows - bottomHeight - 2;
 
   return (
     <UiContext.Provider value={ui}>
@@ -114,7 +128,10 @@ export function App({ controller, glyphs, version, cwd }: AppProps) {
           verbose={state.verbose}
           showThinking={state.showThinking}
           rows={rows}
+          maxHeight={liveHeight}
         />
+      </Box>
+      <Box ref={bottomRef} flexDirection="column" width={width}>
         <TodoPanel items={state.todos} />
         {state.approval ? (
           <ApprovalDialog

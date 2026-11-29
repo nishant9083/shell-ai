@@ -201,7 +201,8 @@ export function environmentSection(env: EnvironmentInfo): string {
       '',
       '## Scratch directory',
       `${env.tempDir}`,
-      'Use it for temporary files: scripts, downloads, logs, experiments. Files written there need no approval. It is also available to commands as SHELL_AI_TMPDIR. Do not put temporary files in the project.'
+      'Use it for everything temporary: helper scripts, test runners, downloads, logs, experiments. Files written there need no approval. It is also available to commands as SHELL_AI_TMPDIR.',
+      `Never leave helper files in the project. Example: to try something with a script, write ${env.tempDir}${env.platform === 'win32' ? '\\' : '/'}check.js and run \`node <that path>\`, not ./check.js. Create project files only when they are part of the requested change.`
     );
   }
 

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createCoreTools, CoreToolServices } from '../tools/v2/index.js';
 import { htmlToMarkdown, createWebFetchTool } from '../tools/v2/web-fetch.js';
 import { shellInvocation } from '../tools/v2/shell.js';
-import { applyEdits } from '../tools/v2/file-tools.js';
+import { applyEdits, looksLikeHelperFile } from '../tools/v2/file-tools.js';
 import { AgentTool, ToolContext, ToolUpdate } from '../tools/tool.js';
 import {
   agentCommandEnv,
@@ -367,5 +367,22 @@ describe('agent integration', () => {
     await collect(agent.run('second'));
     expect(agent.rewindLastTurn()).toBe('second');
     expect(agent.getHistory().map(m => m.content)).toEqual(['first', 'a']);
+  });
+});
+
+describe('scratch directory guidance', () => {
+  const cwd = path.resolve('/proj');
+  const scratch = path.resolve('/tmp/shell-ai/s1');
+  const at = (...p: string[]) => path.join(cwd, ...p);
+
+  it('flags new helper scripts in the project, not real files or tests', () => {
+    expect(looksLikeHelperFile(at('run_eval.js'), cwd, scratch)).toBe(true);
+    expect(looksLikeHelperFile(at('run_eval.ts'), cwd, scratch)).toBe(true);
+    expect(looksLikeHelperFile(at('debug.py'), cwd, scratch)).toBe(true);
+    expect(looksLikeHelperFile(at('tmp-notes.txt'), cwd, scratch)).toBe(true);
+    expect(looksLikeHelperFile(at('src', 'runner.ts'), cwd, scratch)).toBe(false);
+    expect(looksLikeHelperFile(at('test_stats.py'), cwd, scratch)).toBe(false);
+    expect(looksLikeHelperFile(at('tests', 'debug-helpers.ts'), cwd, scratch)).toBe(false);
+    expect(looksLikeHelperFile(path.join(scratch, 'run_eval.js'), cwd, scratch)).toBe(false);
   });
 });

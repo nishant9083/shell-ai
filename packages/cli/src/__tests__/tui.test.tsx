@@ -17,6 +17,8 @@ import {
   PromptBox,
   StatusLine,
   ToolCard,
+  LiveRegion,
+  planLiveRegion,
   UiContext,
   makeUi,
 } from '../tui/components.js';
@@ -511,5 +513,54 @@ describe('components', () => {
   it('prompt box shows the cursor position and a placeholder when empty', () => {
     expect(at(60, <PromptBox editor={EMPTY_EDITOR} busy={false} mode="default" />)).toContain('Ask anything');
     expect(at(60, <PromptBox editor={{ value: 'fix bug', cursor: 3 }} busy={false} mode="default" />)).toContain('fix bug');
+  });
+});
+
+describe('live region height budget', () => {
+  it('never plans more lines than allowed', () => {
+    for (const maxHeight of [0, 1, 2, 3, 5, 8, 13, 20, 40]) {
+      for (const tools of [[], [5], [5, 5, 5], Array(12).fill(15)]) {
+        for (const textLines of [0, 3, 200]) {
+          const p = planLiveRegion({ maxHeight, rows: 30, tools, textLines, thinkingLines: textLines ? 0 : 6 });
+          const used =
+            (p.spinner ? 1 : 0) +
+            (p.spinnerMargin ? 1 : 0) +
+            p.toolLines.reduce((n, l) => n + 2 + l, 0) +
+            (p.moreLine ? 1 : 0) +
+            (p.textLines ? p.textLines + 1 : 0) +
+            (p.thinkingLines ? p.thinkingLines + 1 : 0);
+          expect(used).toBeLessThanOrEqual(Math.max(0, maxHeight));
+        }
+      }
+    }
+  });
+
+  it('gives streamed text room next to a running tool', () => {
+    const p = planLiveRegion({ maxHeight: 20, rows: 40, tools: [5], textLines: 50, thinkingLines: 0 });
+    expect(p.toolLines).toEqual([5]);
+    expect(p.textLines).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each([12, 24, 40])('renders within the budget on a %i-row terminal', rows => {
+    const ui = makeUi({ theme, glyphs, width: 60, rows, cwd: process.cwd(), version: '2', reducedMotion: true });
+    const running = Array.from({ length: 6 }, (_, i) => ({
+      id: String(i),
+      name: 'shell',
+      input: { command: `build step ${i} with a very long command line that would wrap otherwise` },
+      status: 'running' as const,
+      output: Array.from({ length: 30 }, (_, j) => `log ${j} ${'x'.repeat(90)}`).join('\n'),
+      startedAt: 0,
+    }));
+    const streaming = Array.from({ length: 80 }, (_, i) => `Paragraph line ${i} ${'word '.repeat(30)}`).join('\n\n');
+    const maxHeight = rows - 8;
+    const frame =
+      render(
+        <UiContext.Provider value={ui}>
+          <LiveRegion busy streaming={streaming} thinking="" running={running} verbose showThinking={false} rows={rows} maxHeight={maxHeight} />
+        </UiContext.Provider>
+      ).lastFrame() ?? '';
+    // Ink's first frame starts with the margin of the first card; count every line.
+    expect(frame.split('\n').length).toBeLessThanOrEqual(maxHeight);
+    for (const line of frame.split('\n')) expect(line.length).toBeLessThanOrEqual(60);
   });
 });

@@ -25,6 +25,8 @@ export interface Ui {
   theme: Theme;
   glyphs: Glyphs;
   width: number;
+  /** Terminal height; the live region must stay shorter than this. */
+  rows: number;
   bp: Breakpoint;
   cwd: string;
   version: string;
@@ -39,8 +41,8 @@ export function useUi(): Ui {
   return ui;
 }
 
-export function makeUi(partial: Omit<Ui, 'bp'>): Ui {
-  return { ...partial, bp: breakpointFor(partial.width) };
+export function makeUi(partial: Omit<Ui, 'bp' | 'rows'> & { rows?: number }): Ui {
+  return { ...partial, rows: partial.rows ?? 24, bp: breakpointFor(partial.width) };
 }
 
 /** Color prop helper: undefined when colors are off. */
@@ -297,7 +299,16 @@ function allLines(text: string): string[] {
   return lines;
 }
 
-export function ToolCard({ tool, verbose }: { tool: ToolView; verbose: boolean }) {
+export function ToolCard({
+  tool,
+  verbose,
+  liveLines,
+}: {
+  tool: ToolView;
+  verbose: boolean;
+  /** For a running tool in the live region: exactly how many output lines to show. */
+  liveLines?: number;
+}) {
   const { theme, glyphs, width, cwd, bp } = useUi();
   const { verb, target } = summarizeTool(tool.name, tool.input, cwd);
   const statusGlyph =
@@ -324,8 +335,9 @@ export function ToolCard({ tool, verbose }: { tool: ToolView; verbose: boolean }
 
   let body: React.ReactNode = null;
   if (tool.status === 'running') {
-    const lines = tailLines(tool.output, verbose ? 15 : 5);
-    if (lines.length) body = <OutputBlock lines={lines} verbose={verbose} />;
+    // Live output always uses the compact gutter: its height must be predictable.
+    const lines = liveLines === 0 ? [] : tailLines(tool.output, liveLines ?? (verbose ? 15 : 5));
+    if (lines.length) body = <OutputBlock lines={lines} verbose={false} />;
   } else if (tool.status === 'denied' || (tool.status === 'error' && tool.name !== 'shell')) {
     body = (
       <Box paddingLeft={2}>
@@ -484,15 +496,25 @@ export function TranscriptRow({
 // ── live region ─────────────────────────────────────────────────────────
 
 export function TodoPanel({ items }: { items: TodoItem[] }) {
-  const { theme, glyphs, width } = useUi();
+  const { theme, glyphs, width, rows } = useUi();
   if (items.length === 0) return null;
   const done = items.filter(i => i.status === 'completed').length;
+  // Long plans show a window around the current step.
+  const max = Math.max(3, Math.min(8, Math.floor(rows / 5)));
+  const current = Math.max(
+    0,
+    items.findIndex(i => i.status !== 'completed')
+  );
+  const start = Math.max(0, Math.min(current - 1, items.length - max));
+  const shown = items.slice(start, start + max);
+  const hidden = items.length - shown.length;
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text color={c(theme, theme.muted)}>
         Plan {done}/{items.length}
+        {hidden > 0 ? ` (${hidden} more not shown)` : ''}
       </Text>
-      {items.map((item, i) => {
+      {shown.map((item, i) => {
         const glyph =
           item.status === 'completed'
             ? glyphs.todoDone
@@ -521,6 +543,96 @@ export function TodoPanel({ items }: { items: TodoItem[] }) {
   );
 }
 
+export interface LivePlan {
+  /** Output lines for each running tool shown (tools beyond the list are summarized). */
+  toolLines: number[];
+  /** Show "+N more running" for tools that did not fit. */
+  moreLine: boolean;
+  textLines: number;
+  thinkingLines: number;
+  spinner: boolean;
+  spinnerMargin: boolean;
+}
+
+/**
+ * Split the live region's line budget. The live region is redrawn on every frame; if it
+ * ever reaches the terminal height, Ink clears the screen and reprints the whole
+ * transcript each frame, which makes the terminal shake and scrollback jump. So every
+ * part gets an exact line count and the total never exceeds `maxHeight`.
+ *
+ * Costs: a tool card is 2 lines (margin + header) plus its output; the text and thinking
+ * blocks are 1 margin line plus their lines; the spinner is 1 line plus a margin.
+ */
+export function planLiveRegion(input: {
+  maxHeight: number;
+  rows: number;
+  /** Wanted output lines per running tool. */
+  tools: number[];
+  textLines: number;
+  thinkingLines: number;
+}): LivePlan {
+  let budget = Math.floor(input.maxHeight);
+  const plan: LivePlan = {
+    toolLines: [],
+    moreLine: false,
+    textLines: 0,
+    thinkingLines: 0,
+    spinner: false,
+    spinnerMargin: false,
+  };
+  if (budget < 1) return plan;
+  plan.spinner = true;
+  budget -= 1;
+  if (budget >= 1) {
+    plan.spinnerMargin = true;
+    budget -= 1;
+  }
+
+  // Tool headers first (each 2 lines); a summary line covers any that do not fit.
+  const wantText = input.textLines > 0 || input.thinkingLines > 0;
+  let headers = Math.min(input.tools.length, Math.floor(budget / 2));
+  if (headers < input.tools.length) {
+    // Leave one line for "+N more running".
+    if (budget - headers * 2 < 1) headers = Math.max(0, headers - 1);
+    if (budget - headers * 2 >= 1) {
+      plan.moreLine = true;
+      budget -= 1;
+    }
+  }
+  budget -= headers * 2;
+
+  // Text keeps up to 40% of the screen; tool output shares what is left with it.
+  const textCap = Math.max(1, Math.floor(input.rows * 0.4));
+  const textWant = input.textLines > 0 ? Math.min(input.textLines, textCap) : 0;
+  const thinkWant = input.textLines > 0 ? 0 : input.thinkingLines;
+  // Text is guaranteed about half of what is left; tools get the rest first, then
+  // text takes anything they did not need.
+  const reserve =
+    wantText && budget >= 2
+      ? Math.min(
+          budget,
+          1 + Math.min(Math.max(textWant, thinkWant), Math.max(3, Math.floor(budget / 2)))
+        )
+      : 0;
+  let forTools = Math.max(0, budget - reserve);
+  for (let i = 0; i < headers; i++) {
+    const share = Math.floor(forTools / (headers - i));
+    const n = Math.min(input.tools[i], share);
+    plan.toolLines.push(n);
+    forTools -= n;
+    budget -= n;
+  }
+
+  if (budget >= 2 && textWant > 0) {
+    plan.textLines = Math.min(textWant, budget - 1);
+    budget -= plan.textLines + 1;
+  } else if (budget >= 2 && thinkWant > 0) {
+    plan.thinkingLines = Math.min(thinkWant, budget - 1);
+    budget -= plan.thinkingLines + 1;
+  }
+  return plan;
+}
+
 export function LiveRegion(props: {
   busy: boolean;
   streaming: string;
@@ -531,15 +643,25 @@ export function LiveRegion(props: {
   verbose: boolean;
   showThinking: boolean;
   rows: number;
+  /** Lines this region may use; see planLiveRegion. */
+  maxHeight?: number;
 }) {
   const { theme, glyphs, width } = useUi();
   if (!props.busy) return null;
   const text = visibleStreamText(props.streaming);
-  // Keep the live region short so the prompt stays visible; full text lands in scrollback.
-  const maxLines = Math.max(4, Math.floor(props.rows * 0.4));
   const rendered = text ? renderMarkdown(text, width - 3).split('\n') : [];
-  const visible = rendered.slice(-maxLines);
-  const lastThought = tailLines(props.thinking, props.showThinking ? 6 : 1);
+  const plan = planLiveRegion({
+    maxHeight: props.maxHeight ?? props.rows - 8,
+    rows: props.rows,
+    tools: props.running.map(t => tailLines(t.output, props.verbose ? 15 : 5).length),
+    textLines: rendered.length,
+    thinkingLines: text ? 0 : tailLines(props.thinking, props.showThinking ? 6 : 1).length,
+  });
+  if (!plan.spinner) return null;
+  const visible = plan.textLines > 0 ? rendered.slice(-plan.textLines) : [];
+  const lastThought = plan.thinkingLines > 0 ? tailLines(props.thinking, plan.thinkingLines) : [];
+  const shownTools = props.running.slice(0, plan.toolLines.length);
+  const hiddenTools = props.running.length - shownTools.length;
   const label =
     props.status ??
     (props.running.length
@@ -552,32 +674,48 @@ export function LiveRegion(props: {
 
   return (
     <Box flexDirection="column">
-      {props.running.map(tool => (
-        <ToolCard key={tool.id} tool={tool} verbose={props.verbose} />
+      {shownTools.map((tool, i) => (
+        <ToolCard key={tool.id} tool={tool} verbose={props.verbose} liveLines={plan.toolLines[i]} />
       ))}
+      {hiddenTools > 0 && plan.moreLine && (
+        <Text color={c(theme, theme.muted)}>
+          {'  '}+{hiddenTools} more running
+        </Text>
+      )}
       {visible.length > 0 && (
         <Box marginTop={1}>
           <Text color={c(theme, theme.accent)}>{glyphs.assistant} </Text>
-          <Text>
-            {visible.join('\n')}
-            <Text color={c(theme, theme.accent)}>{glyphs.cursorBar}</Text>
-          </Text>
+          <Box flexDirection="column" flexShrink={1}>
+            {visible.map((line, i) => (
+              // One Text per line, truncated: a wrapped line would break the height budget.
+              <Text key={i} wrap="truncate-end">
+                {line || ' '}
+                {i === visible.length - 1 && (
+                  <Text color={c(theme, theme.accent)}>{glyphs.cursorBar}</Text>
+                )}
+              </Text>
+            ))}
+          </Box>
         </Box>
       )}
-      {!text && props.thinking && lastThought.length > 0 && (
-        <Box marginTop={1} paddingLeft={2}>
-          <Text color={c(theme, theme.muted)} italic wrap="truncate-end">
-            {lastThought.map(l => truncateEnd(l, width - 6)).join('\n')}
-          </Text>
+      {lastThought.length > 0 && (
+        <Box marginTop={1} paddingLeft={2} flexDirection="column">
+          {lastThought.map((l, i) => (
+            <Text key={i} color={c(theme, theme.muted)} italic wrap="truncate-end">
+              {truncateEnd(l, width - 6) || ' '}
+            </Text>
+          ))}
         </Box>
       )}
-      <Box marginTop={1}>
-        <Spinner color={c(theme, theme.accent)} />
-        <Text color={c(theme, theme.accent)}> {label}</Text>
-        <Text color={c(theme, theme.muted)}>
-          {' '}
-          ({props.turnStartedAt ? <Elapsed since={props.turnStartedAt} /> : null} {glyphs.bullet}{' '}
-          Esc to interrupt)
+      <Box marginTop={plan.spinnerMargin ? 1 : 0}>
+        <Text wrap="truncate-end">
+          <Spinner color={c(theme, theme.accent)} />
+          <Text color={c(theme, theme.accent)}> {label}</Text>
+          <Text color={c(theme, theme.muted)}>
+            {' '}
+            ({props.turnStartedAt ? <Elapsed since={props.turnStartedAt} /> : null} {glyphs.bullet}{' '}
+            Esc to interrupt)
+          </Text>
         </Text>
       </Box>
     </Box>
@@ -592,7 +730,7 @@ export function ApprovalDialog(props: {
   choice: number;
   feedback?: EditorState;
 }) {
-  const { theme, glyphs, width, cwd } = useUi();
+  const { theme, glyphs, width, cwd, rows } = useUi();
   const { approval } = props;
   const { verb, target } = summarizeTool(approval.toolName, approval.input, cwd);
   const diff = approval.diff ? diffLines(approval.diff.before, approval.diff.after) : undefined;
@@ -630,7 +768,7 @@ export function ApprovalDialog(props: {
               ? `+${diff.added} −${diff.removed}`
               : `new file, ${diff.added} lines`}
           </Text>
-          <DiffView diff={diff} maxLines={16} />
+          <DiffView diff={diff} maxLines={Math.max(3, Math.min(16, rows - 18))} />
         </Box>
       ) : (
         <Box marginY={1}>
@@ -701,10 +839,14 @@ export function PromptBox({
   busy: boolean;
   mode: string;
 }) {
-  const { theme, glyphs, width, bp } = useUi();
-  const lineCount = editor.value.split('\n').length;
+  const { theme, glyphs, width, bp, rows } = useUi();
+  const logical = editor.value.split('\n');
+  const lineCount = logical.length;
   // Very long pastes are summarized so the prompt never pushes everything off screen.
-  const collapsed = lineCount > 14;
+  // Count wrapped lines: one long pasted line can fill the terminal by itself.
+  const inner = Math.max(10, width - 6);
+  const screenLines = logical.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / inner)), 0);
+  const collapsed = screenLines > Math.max(3, Math.min(14, Math.floor(rows / 3)));
   const borderColor =
     mode === 'plan'
       ? theme.info
@@ -732,7 +874,9 @@ export function PromptBox({
       <Box flexShrink={1} flexGrow={1}>
         {collapsed ? (
           <Text>
-            <Text color={c(theme, theme.muted)}>[{lineCount} lines] </Text>
+            <Text color={c(theme, theme.muted)}>
+              [{lineCount > 1 ? `${lineCount} lines` : `${editor.value.length} chars`}]{' '}
+            </Text>
             {truncateEnd(editor.value.split('\n')[0], width - 20)}
             <Text inverse> </Text>
           </Text>

@@ -83,7 +83,25 @@ export function applyEdits(
   return { text };
 }
 
-export function createFileTools(services: FileToolServices): AgentTool[] {
+const HELPER_NAME =
+  /^(tmp|temp|scratch|debug|repro|try|check|run)[_-]|^(tmp|temp|scratch|debug|repro|test_?run(ner)?|run_?eval|check|try)\.|\.(tmp|bak|scratch)$/i;
+
+/**
+ * A new file in the project whose name suggests a throwaway helper (run_eval.js,
+ * debug.py, tmp-notes.txt). Files inside test folders are ordinary tests.
+ */
+export function looksLikeHelperFile(abs: string, cwd: string, scratchDir: string): boolean {
+  const inside = (dir: string) => {
+    const rel = path.relative(dir, abs);
+    return !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
+  if (inside(scratchDir) || !inside(cwd)) return false;
+  const rel = path.relative(cwd, abs).split(path.sep);
+  if (rel.some(part => /^(__tests__|tests?|spec|e2e|fixtures)$/i.test(part))) return false;
+  return HELPER_NAME.test(path.basename(abs));
+}
+
+export function createFileTools(services: FileToolServices, scratchDir?: string): AgentTool[] {
   const { files, checkpoints } = services;
 
   const readFile = defineTool({
@@ -139,7 +157,10 @@ export function createFileTools(services: FileToolServices): AgentTool[] {
     kind: 'write',
     description:
       'Create a new file or completely replace an existing one. Prefer edit_file for changes to existing files. ' +
-      'Parent directories are created as needed.',
+      'Parent directories are created as needed.' +
+      (scratchDir
+        ? ` Helper scripts, test runners, notes and other throwaway files you need for your own work go in the scratch directory ${scratchDir} (no approval needed), never in the project. Only create files in the project when they are part of what the user asked for.`
+        : ''),
     schema: z.object({
       path: z.string().describe('Absolute path, or relative to the working directory'),
       content: z.string().describe('The full file content'),
@@ -156,10 +177,14 @@ export function createFileTools(services: FileToolServices): AgentTool[] {
       fs.writeFileSync(abs, text, 'utf8');
       files.record(abs);
       const where = displayPath(abs, ctx.cwd);
+      const helperNote =
+        !existed && scratchDir && looksLikeHelperFile(abs, ctx.cwd, scratchDir)
+          ? ` Note: ${path.basename(abs)} looks like a helper file for your own work. If the user did not ask for it, delete it from the project and use the scratch directory ${scratchDir} instead.`
+          : '';
       return ok(
         existed
           ? `Replaced ${where} (${lineDiffSummary(before, text)}).`
-          : `Created ${where} (${text.split(/\r?\n/).length} lines).`,
+          : `Created ${where} (${text.split(/\r?\n/).length} lines).${helperNote}`,
         { path: abs, before: existed ? before : null, after: text }
       );
     },

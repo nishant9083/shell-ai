@@ -61,7 +61,7 @@ export function createCoreTools(options: CoreToolOptions): {
     todos: new TodoList(),
   };
   const tools = [
-    ...createFileTools(services),
+    ...createFileTools(services, options.env?.SHELL_AI_TMPDIR),
     ...createSearchTools(),
     ...createShellTools(services.shells),
     ...createTodoTools(services.todos),
