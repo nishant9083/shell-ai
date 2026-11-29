@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 2.0.0
 
-A rewrite of the agent, tools and terminal UI. See `docs/V2_UPGRADE_PLAN.md` for the full plan and progress.
+A rewrite of the agent, tools and terminal UI. See the [documentation](docs/README.md) for how to use and configure it.
 
 ### Security
 - Every tool call is checked by the agent before it runs. In 1.x, parallel tool calls could skip approval, and the model could approve its own calls through an `approved` argument.
@@ -35,7 +35,8 @@ A rewrite of the agent, tools and terminal UI. See `docs/V2_UPGRADE_PLAN.md` for
   - Hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
   - Subagents and skills.
 - **Logging and setup:** structured JSONL logs with secret redaction, live config reload, and first-run model download.
-- **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`).
+- **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`). First result: qwen3.5:9b passes 8 of 10.
+- **Documentation:** new guides in `docs/` (getting started, usage, tools and permissions, configuration, extending, troubleshooting, architecture); README, CONTRIBUTING, TESTING and SECURITY rewritten for 2.0.
 
 ### Changed
 - Tool names use underscores (`shell`, `read_file`, `memory_add`…). Old names in `enabledTools` are migrated automatically; permission rules written with old names need updating.
@@ -46,6 +47,12 @@ A rewrite of the agent, tools and terminal UI. See `docs/V2_UPGRADE_PLAN.md` for
 ### Fixed
 - The agent forgot the conversation after about two turns. `/model` had no effect. The context window was 4k. The prompt cursor jumped when typing fast, and the prompt stuck to the top of the screen (#3). Ctrl+Shift+C quit the app (#2).
 - Automatic compaction no longer re-runs a summary on every step when it cannot shrink the conversation. Token counts are no longer hidden in logs and `/trace`. The light theme no longer hides text on dark terminals.
+- The terminal no longer shakes, and scrollback no longer jumps, while the agent works: the live area at the bottom is kept shorter than the terminal.
+- The agent keeps its helper scripts in the session scratch folder instead of your project.
+
+### Contributors
+- **Nishant Verma**: author and maintainer; direction, design decisions and testing of the 2.0 release.
+- **Claude** (Anthropic): AI pair programmer for the 2.0 rewrite (agent loop, tools, terminal UI, extensions, tests and documentation), working with the maintainer.
 
 ## [1.1.1] - 2025-09-01
 

@@ -1,191 +1,81 @@
 # Contributing to Shell AI
 
-Thank you for your interest in contributing to Shell AI! This guide will help you get started with contributing to our project.
+Thanks for helping improve Shell AI! This guide covers setting up the project, making a change, and opening a pull request.
 
-## Getting Started
+## Setup
 
-### Prerequisites
-
-- Node.js >= 20.18.1
-- npm >= 8.0.0
-- [Ollama](https://ollama.ai/) installed and running
+Requirements:
+- Node.js 20.18 or newer, and npm 8 or newer
 - Git
-
-### Development Setup
-
-1. **Fork the repository**
-   ```bash
-   # Fork on GitHub, then clone your fork
-   git clone https://github.com/YOUR_USERNAME/shell-ai.git
-   cd shell-ai
-   ```
-
-2. **Install dependencies**
-   ```bash
-   npm install
-   ```
-
-3. **Build the project**
-   ```bash
-   npm run build
-   ```
-
-4. **Run tests**
-   ```bash
-   npm test
-   ```
-
-5. **Start development**
-   ```bash
-   npm run dev
-   ```
-
-## Project Structure
-
-```
-shell-ai/
-├── packages/
-│   ├── core/           # Core functionality
-│   │   ├── src/
-│   │   │   ├── agent/     # LangGraph agent implementation
-│   │   │   ├── client/    # Ollama client
-│   │   │   ├── config/    # Configuration management
-│   │   │   ├── memory/    # Memory management
-│   │   │   ├── prompts/   # System prompts
-│   │   │   ├── tools/     # Tool implementations
-│   │   │   ├── types/     # TypeScript type definitions
-│   │   │   └── utils/     # Utility functions
-│   │   └── package.json
-│   └── cli/            # CLI interface
-│       ├── src/
-│       │   ├── cli/       # CLI implementation
-│       │   ├── ui/        # Terminal UI components
-│       │   └── types/     # TypeScript type definitions
-│       └── package.json
-├── scripts/            # Build and utility scripts
-└── package.json       # Root package.json
-```
-
-## Development Workflow
-
-### Making Changes
-
-1. **Create a branch**
-   ```bash
-   git checkout -b feature/your-feature-name
-   # or
-   git checkout -b fix/your-bug-fix
-   ```
-
-2. **Make your changes**
-   - Follow the existing code style
-   - Add tests for new functionality
-   - Update documentation as needed
-
-3. **Test your changes**
-   ```bash
-   # Run all tests
-   npm test
-   
-   # Type checking
-   npm run type-check
-   
-   # Linting
-   npm run lint
-   
-   # Build to ensure no compilation errors
-   npm run build
-   ```
-
-4. **Commit your changes**
-   ```bash
-   git add .
-   git commit -m "feat: add new feature description"
-   ```
-
-   We follow [Conventional Commits](https://www.conventionalcommits.org/):
-   - `feat:` for new features
-   - `fix:` for bug fixes
-   - `docs:` for documentation changes
-   - `style:` for formatting changes
-   - `refactor:` for code refactoring
-   - `test:` for adding tests
-   - `chore:` for maintenance tasks
-
-5. **Push and create a pull request**
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-
-
-### Code Style
-
-- **TypeScript**: We use TypeScript for type safety
-- **ESLint**: Enforced code style (run `npm run lint`)
-- **Prettier**: Code formatting (run `npm run format`)
-- **Import Order**: Organized imports (external, internal, relative)
-
-### Testing
-
-- **Unit Tests**: Jest for unit testing
-- **Integration Tests**: Test tool integrations
-- **E2E Tests**: Test CLI functionality
+- For trying changes against a real model: [Ollama](https://ollama.com) with a tool-capable model, such as `qwen3.5:9b` or `qwen3:8b`. The test suite does not need a model server.
 
 ```bash
-# Run specific test file
-npm test -- my-tool.test.ts
-
-# Run tests in watch mode
-npm test -- --watch
-
-# Run tests with coverage
-npm test -- --coverage
+git clone https://github.com/YOUR_USERNAME/shell-ai.git
+cd shell-ai
+npm install
+npm run build
+npm test
+npm run dev          # run the CLI from source
 ```
 
-## Pull Request Process
+To point the dev build at another server, set `SHELL_AI_OLLAMA_URL`. In PowerShell: `$env:SHELL_AI_OLLAMA_URL = "http://host:11434"`.
 
-1. **Ensure CI passes**
-   - All tests pass
-   - Code is properly formatted
-   - TypeScript compiles without errors
+## Project layout
 
-2. **Write a clear PR description**
-   - What does this PR do?
-   - Why is this change needed?
-   - How to test the changes?
+```
+packages/
+  core/     @shell-ai/core: agent loop, providers, tools, permissions, context, memory, sessions, MCP, extensions
+  cli/      @shell-ai/cli: the shell-ai / sai command (terminal UI, headless mode, onboarding)
+  evals/    model benchmark (private)
+docs/       user and contributor documentation
+```
 
-3. **Request review**
-   - Tag relevant maintainers
-   - Be responsive to feedback
+[docs/architecture.md](docs/architecture.md) explains how a turn flows through the agent, and where each kind of change belongs, including how to add a tool.
 
-4. **Update based on feedback**
-   - Address all review comments
-   - Make requested changes
+## Making a change
 
-## Release Process
+1. Create a branch: `git checkout -b fix/short-description`.
+2. Make the change, and add or update tests next to the code (`src/__tests__/`).
+3. Check everything the CI checks:
 
-Releases are handled by maintainers:
+   ```bash
+   npm run build
+   npm run lint:check     # ESLint + Prettier, no warnings allowed
+   npm test
+   ```
 
-1. Version bump in package.json
-2. Update CHANGELOG.md
-3. Create GitHub release
-4. Publish to npm
+   `npm run lint:fix` fixes formatting.
+4. If you changed prompts, tool descriptions or context handling, run the benchmark before and after, and include the numbers in your pull request:
 
-## Getting Help
+   ```bash
+   npm run eval -- --model qwen3.5:9b
+   ```
 
-- **Issues**: Check existing issues or create a new one
-- **Discussions**: Use GitHub Discussions for questions
-- **Discord**: Join our community Discord server
+5. If users will notice the change, update the docs in `docs/` and add a line to `CHANGELOG.md` under "Unreleased".
+6. Commit using [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `perf:` or `chore:`.
 
-## Areas for Contribution
+## Guidelines
 
-- **New Tools**: Add tools for different use cases
-- **UI Improvements**: Enhance the terminal interface
-- **Documentation**: Improve guides and examples
-- **Performance**: Optimize tool execution
-- **Testing**: Increase test coverage
-- **Bug Fixes**: Fix reported issues
+- **Core has no UI.**
+  - `packages/core` must not print to the terminal; use `logger`.
+  - The UI consumes the agent's events and never reaches into the agent's internals.
+- **Permissions stay in the agent loop.** A tool never asks for approval itself, and no tool argument can approve a call.
+- **Write for small models.** Tool descriptions and error messages are read by 7–14B models. Be explicit about when to use a tool and what to do when it fails.
+- **Cross-platform.**
+  - Use absolute paths.
+  - Handle CRLF.
+  - Test shell-related changes on Windows as well as macOS or Linux (CI runs all three).
+- **Keep the terminal UI responsive.** Check new components at narrow and wide widths and short heights. The bottom live area must stay shorter than the terminal (see `planLiveRegion`).
 
-## Thank You!
+## Pull requests
 
-Every contribution, no matter how small, is valuable to the Shell AI community. Thank you for helping make Shell AI better!
+In the description, say what the change does, why it's needed, and how you tested it. Link the issue it fixes (`Fixes #123`). CI must pass on Linux, macOS and Windows with Node 20 and 22.
+
+## Reporting bugs
+
+[Open an issue](https://github.com/nishant9083/shell-ai/issues) with:
+- what you did and what you expected
+- your OS, terminal, Node version, model and model server
+- the relevant part of the log from `~/.shell-ai/logs/` (secrets are already removed from it)
+
+For security problems, see [SECURITY.md](SECURITY.md) instead.

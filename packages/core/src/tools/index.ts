@@ -1,5 +1,5 @@
-// Built-in tools (v2) live in ./v2. The registry below holds LangChain-format tools:
-// web search, memory, and tools contributed by MCP servers.
+// Built-in tools live in ./v2. The registry below holds the web search and memory
+// tools, and tools contributed by MCP servers.
 export * from './web-search.js';
 export * from './memory-tools.js';
 export * from './tool-registry.js';

@@ -44,7 +44,7 @@ export async function main(): Promise<void> {
       )
       .option(
         '--allowed-tools <rules...>',
-        'Allow tool calls matching these rules without asking, e.g. "shell-exec(npm test*)"'
+        'Allow tool calls matching these rules without asking, e.g. "shell(npm test*)"'
       )
       .action(chatAction);
 

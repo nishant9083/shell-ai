@@ -87,7 +87,7 @@ export interface AppConfig {
   /** Tool permission policy. */
   permissions?: {
     mode?: 'default' | 'acceptEdits' | 'plan' | 'bypass';
-    /** Rules like `shell-exec(npm test*)` or `web-search`. */
+    /** Rules like `shell(npm test*)` or `web_fetch(https://docs.python.org/**)`. */
     allow?: string[];
     deny?: string[];
   };

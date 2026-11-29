@@ -1,49 +1,28 @@
-<!-- Use this file to provide workspace-specific custom instructions to Copilot. For more details, visit https://code.visualstudio.com/docs/copilot/copilot-customization#_use-a-githubcopilotinstructionsmd-file -->
+# Shell AI: instructions for AI coding assistants
 
-# AI-CLI Project Instructions
+Shell AI is an agentic coding CLI that runs on local models (Ollama or OpenAI-compatible servers). It is a TypeScript (ESM) monorepo using npm workspaces.
 
-This is a TypeScript monorepo project that recreates Google's Gemini-CLI functionality using Ollama for local AI processing.
+## Packages
 
-## Project Structure
+- `packages/core`: UI-free engine.
+  - The agent loop: `agent/loop.ts`, which emits `AgentEvent`s.
+  - Providers, tools (`tools/v2/`), the permission engine, context and memory, prompts, sessions, MCP, extensions.
+- `packages/cli`: the `shell-ai` / `sai` command. The terminal UI is in `src/tui/` (Ink, a reducer store and a controller); headless mode and onboarding are in `src/cli/`.
+- `packages/evals`: model benchmark.
 
-- `packages/core`: Core functionality including Ollama client, tools, memory management, and plugins
-- `packages/cli`: Interactive command-line interface with React-based UI using Ink
+See `docs/architecture.md` for the full picture.
 
-## Key Features
+## Rules
 
-- **Local AI Processing**: Uses Ollama instead of cloud APIs for privacy
-- **Tool System**: Extensible tools for file operations, shell commands, etc.
-- **Memory Management**: Conversation and context persistence
-- **Plugin System**: Extensible architecture for custom functionality
-- **Interactive UI**: Terminal-based chat interface with slash commands
-
-## Development Guidelines
-
-1. Use TypeScript with strict type checking
-2. Follow the existing architecture patterns
-3. All tools should extend `BaseTool` from core package
-4. Commands should implement the `SlashCommand` interface
-5. Use the memory system for context persistence
-6. Handle errors gracefully with user-friendly messages
-7. Always handle paths as absolute paths to avoid issues
-
-## Code Style
-
-- Use ESLint and Prettier for consistent formatting
-- Import order: external, internal, relative
-- Use async/await for asynchronous operations
-- Prefer composition over inheritance where possible
-
-## Testing
-
-- Write tests for all core functionality
-- Use Jest for testing framework
-- Mock external dependencies (Ollama, file system)
-
-## Architecture Notes
-
-- The core package provides all base functionality
-- The CLI package focuses on user interaction and presentation
-- Tools are registered in a central registry
-- Configuration is managed through a centralized config manager
-- Memory system supports different types of context (conversation, file, command)
+1. Core code never prints to the terminal; use `logger` from `utils/logger.ts`.
+2. Tool permission checks happen only in the agent loop (`PermissionEngine`). Never add approval flags to tool arguments.
+3. New tools:
+   - Use `defineTool` with a zod schema and the right `kind`: `read`, `write`, `exec`, `network` or `meta`.
+   - Return `ok(...)` / `fail(...)`.
+   - Register them in `createCoreTools` and `DEFAULT_TOOLS`.
+   - Add a summary in `cli/src/tui/format.ts`.
+4. Tool descriptions and errors are read by small local models: be explicit and concrete.
+5. Write files atomically (`writeFileAtomic`) and use absolute paths. Code must work on Windows, macOS and Linux.
+6. UI components read colors and symbols from the theme (`theme.ts`) and must fit any width. The live region must stay shorter than the terminal.
+7. Tests use vitest. Put them in `src/__tests__/`, use `MockProvider` for agent behavior and temporary folders for file tests. Never write to the repository in tests.
+8. Before finishing: `npm run build`, `npm run lint:check` and `npm test`.
