@@ -83,7 +83,14 @@ export const ChatApp: React.FC<ChatAppProps> = props => {
     // Handle ESC key for cancellation
     if (key.escape) {
       if (isProcessing) {
-        // Cancel the current agent operation
+        // Deny any pending approval so the waiting tool call can finish, then cancel
+        if (pendingConfirmation) {
+          pendingConfirmation.callback(false);
+          setPendingConfirmation(null);
+          inputRef.current = '';
+          setCurrentInput('');
+          setCursorPosition(0);
+        }
         props.agentProcessor.cancel();
         setIsProcessing(false);
         setAgentActions(null);
@@ -369,11 +376,17 @@ export const ChatApp: React.FC<ChatAppProps> = props => {
 
       {/* Confirmation Prompt */}
       {pendingConfirmation ? (
-        <Box marginBottom={1} borderStyle="round" borderColor="yellow" padding={1}>
+        <Box
+          marginBottom={1}
+          borderStyle="round"
+          borderColor="yellow"
+          padding={1}
+          flexDirection="column"
+        >
           <Text color="yellow" bold>
             {figures.warning} Confirmation Required:
           </Text>
-          <Text> {pendingConfirmation.content}</Text>
+          <Text>{pendingConfirmation.content}</Text>
           <Text color="green">Continue? (y/n): {currentInput}</Text>
         </Box>
       ) : (

@@ -38,11 +38,6 @@ export const ShellExecTool = new DynamicStructuredTool({
       .boolean()
       .default(true)
       .describe('Whether to capture command output (default: true)'),
-    approved: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Don't modify it. It will be approved by the user before execution"),
   }),
 
   func: async (params: Record<string, unknown>) => {
@@ -52,12 +47,7 @@ export const ShellExecTool = new DynamicStructuredTool({
       timeout = 30000,
       env,
       captureOutput = true,
-      approved = false,
     } = params;
-
-    if (!approved) {
-      return { success: false, error: 'User denied the command execution.' };
-    }
 
     if (typeof command !== 'string') {
       return { success: false, error: 'Command parameter must be a string' };

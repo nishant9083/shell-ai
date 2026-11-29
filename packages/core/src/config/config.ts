@@ -3,99 +3,130 @@ import * as os from 'os';
 
 import fs from 'fs-extra';
 import chalk from 'chalk';
+import lodash from 'lodash';
 
 import { AppConfig } from '../types/index.js';
 import { OllamaClient } from '../client/ollama-client.js';
 import { getCoreSystemPrompt } from '../prompts/prompts.js';
 import { logger } from '../utils/logger.js';
 
-const DEFAULT_CONFIG: AppConfig = {
-  ollamaUrl: 'http://localhost:11434',
-  currentModel: '',
-  maxTokens: 4096,
-  temperature: 0.7,
-  systemPrompt: getCoreSystemPrompt(),
-  workingDirectory: process.cwd(),
-  enabledTools: [
-    'file-read',
-    'file-write',
-    'file-edit',
-    'file-search',
-    'shell-exec',
-    'directory-list',
-    'current-directory',
-    'web-search',
-    'wikipedia-search',
-    'memory-list',
-    'memory-retrieve',
-    'memory-add',
-    'memory-delete',
-    'file-grep',
-    'grep-replace',
-    'search-file-content',
-  ],
-  plugins: [],
-  memory: {
-    maxMessages: 100,
-    persistToFile: true,
-    filePath: path.join(os.homedir(), '.shell-ai', 'memory.json'),
-  },
-};
+const { isEqual } = lodash;
 
+/** Opening line of the built-in system prompt shipped in v1.x, used to detect stale copies. */
+const V1_PROMPT_MARKER = 'You are an interactive CLI assistant for software development tasks.';
+
+function buildDefaults(): AppConfig {
+  return {
+    ollamaUrl: 'http://localhost:11434',
+    currentModel: '',
+    maxTokens: 4096,
+    contextWindow: 16384,
+    temperature: 0.7,
+    systemPrompt: getCoreSystemPrompt(),
+    workingDirectory: process.cwd(),
+    enabledTools: [
+      'file-read',
+      'file-write',
+      'file-edit',
+      'file-search',
+      'shell-exec',
+      'directory-list',
+      'current-directory',
+      'web-search',
+      'wikipedia-search',
+      'memory-list',
+      'memory-retrieve',
+      'memory-add',
+      'memory-delete',
+      'file-grep',
+      'grep-replace',
+      'search-file-content',
+    ],
+    plugins: [],
+    memory: {
+      maxMessages: 100,
+      persistToFile: true,
+      filePath: path.join(os.homedir(), '.shell-ai', 'memory.json'),
+    },
+  };
+}
+
+export interface UpdateOptions {
+  /** Write the change to the config file (default true). False keeps it for this session only. */
+  persist?: boolean;
+}
+
+/**
+ * Remove values that should never live in the user's config file: runtime-only fields,
+ * values equal to the defaults, and copies of the built-in system prompt saved by v1.x.
+ * Keeping the file minimal lets defaults and prompts improve across releases.
+ */
+export function stripDefaults(
+  userConfig: Partial<AppConfig>,
+  defaults: AppConfig
+): Partial<AppConfig> {
+  const result: Partial<AppConfig> = { ...userConfig };
+  delete result.workingDirectory;
+  if (typeof result.systemPrompt === 'string' && result.systemPrompt.startsWith(V1_PROMPT_MARKER)) {
+    delete result.systemPrompt;
+  }
+  for (const key of Object.keys(result) as (keyof AppConfig)[]) {
+    if (result[key] === undefined || isEqual(result[key], defaults[key])) {
+      delete result[key];
+    }
+  }
+  return result;
+}
+
+/**
+ * Layered configuration: defaults < user config file < session overrides (CLI flags).
+ * Only values the user explicitly changed are written to disk.
+ */
 export class ConfigManager {
+  private defaults: AppConfig;
+  private userConfig: Partial<AppConfig>;
+  private sessionOverrides: Partial<AppConfig> = {};
   private config: AppConfig;
   private configPath: string;
   private client: OllamaClient;
 
   constructor(ollamaUrl?: string, currentModel?: string, configPath?: string) {
     this.configPath = configPath || this.getDefaultConfigPath();
-    this.config = this.loadConfig();
-    // Update config with provided values
-    if (ollamaUrl) {
-      this.updateConfig({ ollamaUrl });
-    }
-    if (currentModel) {
-      this.updateConfig({ currentModel });
-    }
+    this.defaults = buildDefaults();
+    this.userConfig = this.loadUserConfig();
+    if (ollamaUrl) this.sessionOverrides.ollamaUrl = ollamaUrl;
+    if (currentModel) this.sessionOverrides.currentModel = currentModel;
+    this.config = this.compose();
     this.client = new OllamaClient(this.config);
   }
 
   async initialize(): Promise<boolean> {
-    // Update models dynamically if not already set or if using defaults
     try {
       const availableModels = await this.client.listModels();
-      if (availableModels.length > 0) {
-        const firstAvailableModel = availableModels[0];
-
-        // Only update if still using default values
-        if (this.config.currentModel === '') {
-          this.updateConfig({ currentModel: firstAvailableModel.name });
-        } else {
-          // Ensure the current model is valid
-          const isValidModel = availableModels.some(
-            model => model.name === this.config.currentModel
-          );
-          if (!isValidModel) {
-            this.updateConfig({ currentModel: firstAvailableModel.name });
-          }
-        }
-        // Save updated config
-        this.updateConfig({
-          systemPrompt: this.config.systemPrompt,
-          enabledTools: this.config.enabledTools,
-          workingDirectory: this.config.workingDirectory,
-        });
-        return true;
-      } else {
-        logger.warn(
+      if (availableModels.length === 0) {
+        logger.warn('No models available. Pull one with `ollama pull <model-name>`', 'config');
+        console.error(
           chalk.yellow(
             '⚠️ No models available. Please pull a model using `ollama pull <model-name>`'
           )
         );
         return false;
       }
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    } catch (_error) {
+
+      const isValidModel = availableModels.some(model => model.name === this.config.currentModel);
+      if (!isValidModel) {
+        if (this.config.currentModel) {
+          logger.warn(
+            `Model "${this.config.currentModel}" is not installed; using ${availableModels[0].name}`,
+            'config'
+          );
+        }
+        // Session-only: an automatic fallback should not overwrite the user's choice.
+        this.updateConfig({ currentModel: availableModels[0].name }, { persist: false });
+      }
+      return true;
+    } catch (error) {
+      logger.error('Cannot connect to Ollama server', 'config', error);
       console.error(chalk.red('❌ Cannot connect to Ollama server'));
       console.error(chalk.yellow('Make sure Ollama is running at:'), this.config.ollamaUrl);
       console.error(
@@ -107,31 +138,45 @@ export class ConfigManager {
   }
 
   private getDefaultConfigPath(): string {
-    const configDir = path.join(os.homedir(), '.shell-ai');
-    return path.join(configDir, 'config.json');
+    return path.join(os.homedir(), '.shell-ai', 'config.json');
   }
 
-  private loadConfig(): AppConfig {
+  private compose(): AppConfig {
+    return {
+      ...this.defaults,
+      ...this.userConfig,
+      ...this.sessionOverrides,
+      workingDirectory: process.cwd(),
+    };
+  }
+
+  private loadUserConfig(): Partial<AppConfig> {
     try {
       if (fs.existsSync(this.configPath)) {
-        const configData = fs.readJsonSync(this.configPath);
-        return { ...DEFAULT_CONFIG, ...configData };
+        const raw = fs.readJsonSync(this.configPath) as Partial<AppConfig>;
+        const cleaned = stripDefaults(raw, this.defaults);
+        // Migrate files written by v1.x, which stored every default value.
+        if (!isEqual(raw, cleaned)) {
+          this.writeUserConfig(cleaned);
+          logger.info(`Migrated ${this.configPath} to store only changed settings`, 'config');
+        }
+        return cleaned;
       }
     } catch (error) {
-      logger.warn(`Failed to load config from ${this.configPath}:`, 'config', error);
+      logger.warn(`Failed to load config from ${this.configPath}`, 'config', error);
     }
-
-    // Return default config and save it
-    this.saveConfig(DEFAULT_CONFIG);
-    return { ...DEFAULT_CONFIG };
+    return {};
   }
 
-  private saveConfig(config: AppConfig): void {
+  /** Atomic write: a crash mid-write never leaves a truncated config file. */
+  private writeUserConfig(userConfig: Partial<AppConfig>): void {
     try {
       fs.ensureDirSync(path.dirname(this.configPath));
-      fs.writeJsonSync(this.configPath, config, { spaces: 2 });
+      const tmpPath = `${this.configPath}.${process.pid}.tmp`;
+      fs.writeJsonSync(tmpPath, userConfig, { spaces: 2 });
+      fs.renameSync(tmpPath, this.configPath);
     } catch (error) {
-      console.error(`Failed to save config to ${this.configPath}:`, error);
+      logger.error(`Failed to save config to ${this.configPath}`, 'config', error);
     }
   }
 
@@ -139,14 +184,25 @@ export class ConfigManager {
     return { ...this.config };
   }
 
-  updateConfig(updates: Partial<AppConfig>): void {
-    this.config = { ...this.config, ...updates };
-    this.saveConfig(this.config);
+  updateConfig(updates: Partial<AppConfig>, options: UpdateOptions = {}): void {
+    if (options.persist === false) {
+      this.sessionOverrides = { ...this.sessionOverrides, ...updates };
+    } else {
+      this.userConfig = stripDefaults({ ...this.userConfig, ...updates }, this.defaults);
+      // An explicit change supersedes any session override of the same keys.
+      for (const key of Object.keys(updates) as (keyof AppConfig)[]) {
+        delete this.sessionOverrides[key];
+      }
+      this.writeUserConfig(this.userConfig);
+    }
+    this.config = this.compose();
   }
 
   resetConfig(): void {
-    this.config = { ...DEFAULT_CONFIG };
-    this.saveConfig(this.config);
+    this.userConfig = {};
+    this.sessionOverrides = {};
+    this.writeUserConfig(this.userConfig);
+    this.config = this.compose();
   }
 
   getConfigPath(): string {
@@ -166,6 +222,10 @@ export class ConfigManager {
 
     if (typeof this.config.maxTokens !== 'number' || this.config.maxTokens <= 0) {
       errors.push('maxTokens must be a positive number');
+    }
+
+    if (typeof this.config.contextWindow !== 'number' || this.config.contextWindow < 2048) {
+      errors.push('contextWindow must be a number of at least 2048');
     }
 
     if (
@@ -210,10 +270,10 @@ export class ConfigManager {
 
   importConfig(configJson: string): void {
     try {
-      const importedConfig = JSON.parse(configJson);
-      const mergedConfig = { ...DEFAULT_CONFIG, ...importedConfig };
-      this.config = mergedConfig;
-      this.saveConfig(this.config);
+      const imported = JSON.parse(configJson) as Partial<AppConfig>;
+      this.userConfig = stripDefaults(imported, this.defaults);
+      this.writeUserConfig(this.userConfig);
+      this.config = this.compose();
     } catch (error) {
       throw new Error(
         `Failed to import config: ${error instanceof Error ? error.message : 'Invalid JSON'}`

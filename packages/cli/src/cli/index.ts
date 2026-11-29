@@ -23,7 +23,7 @@ export async function main(): Promise<void> {
       .name('shell-ai')
       .description('Shell AI - A powerful AI assistant powered by Ollama')
       .version(version)
-      .option('-u, --url <ollama url>', 'Set Ollama URL')
+      .option('-u, --url <ollama url>', 'Set Ollama URL (or set SHELL_AI_OLLAMA_URL)')
       .option('-m, --model <model>', 'Use specific model')
       .option('-s, --system <prompt>', 'Set system prompt')
       .option('-t, --temperature <temp>', 'Set temperature (0-2)', parseFloat)
@@ -32,27 +32,26 @@ export async function main(): Promise<void> {
 
     async function chatAction(options: any) {
       // Initialize core components
-      const configManager = new ConfigManager(options.url, options.model);
+      const ollamaUrl = options.url ?? process.env.SHELL_AI_OLLAMA_URL;
+      const configManager = new ConfigManager(ollamaUrl, options.model);
       if (!(await configManager.initialize())) {
         return;
       }
+      // Command-line flags apply to this session only; they never rewrite the config file.
+      const sessionOnly = { persist: false };
       if (options.temperature !== undefined) {
-        configManager.updateConfig({
-          temperature: options.temperature,
-        });
+        configManager.updateConfig({ temperature: options.temperature }, sessionOnly);
       }
       if (options.maxTokens !== undefined) {
-        configManager.updateConfig({
-          maxTokens: options.maxTokens,
-        });
+        configManager.updateConfig({ maxTokens: options.maxTokens }, sessionOnly);
       }
       if (options.system !== undefined) {
-        configManager.updateConfig({
-          systemPrompt: options.system,
-        });
+        configManager.updateConfig({ systemPrompt: options.system }, sessionOnly);
       }
       const config = configManager.getConfig();
       const client = new OllamaClient(config);
+      // Learn the model's native context length so num_ctx never exceeds it.
+      await client.setModel(config.currentModel);
       const memory = new MemoryManager(
         config.memory.maxMessages,
         config.memory.persistToFile,

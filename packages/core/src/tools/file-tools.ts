@@ -4,6 +4,8 @@ import fs from 'fs-extra';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 
+import { logger } from '../utils/logger.js';
+
 export const FileReadTool = new DynamicStructuredTool({
   name: 'file-read',
   description: 'Read the contents of a file',
@@ -281,8 +283,9 @@ export const FileSearchTool = new DynamicStructuredTool({
           });
         } catch (error) {
           // Skip files that can't be read
-          console.error(
-            `Error reading ${filePath}: ${error instanceof Error ? error.message : 'Unknown error'}`
+          logger.debug(
+            `Skipping unreadable file ${filePath}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+            'file-search'
           );
         }
       };

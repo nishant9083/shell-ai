@@ -173,7 +173,7 @@ export class AutocompleteManager {
         }
         return a.value.localeCompare(b.value);
       });
-    } catch (_error) {
+    } catch {
       return [];
     }
   }

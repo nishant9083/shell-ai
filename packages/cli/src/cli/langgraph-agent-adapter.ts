@@ -43,6 +43,21 @@ export class LangGraphAgentAdapter {
   }
 
   /**
+   * Switch the model used by the agent (rebuilds the LLM and the agent graph).
+   */
+  async setModel(model: string): Promise<void> {
+    await this.client.setModel(model);
+    this.langGraphAgent.rebuild();
+  }
+
+  /**
+   * Forget the conversation held by the agent.
+   */
+  clearHistory(): void {
+    this.langGraphAgent.clearHistory();
+  }
+
+  /**
    * Check if the agent is currently processing
    */
   isProcessing(): boolean {

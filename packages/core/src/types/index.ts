@@ -79,7 +79,10 @@ export interface CommandContext {
 export interface AppConfig {
   ollamaUrl: string;
   currentModel: string;
+  /** Max tokens the model may generate per response (Ollama num_predict). */
   maxTokens: number;
+  /** Context window in tokens (Ollama num_ctx); capped at the model's own limit. */
+  contextWindow: number;
   temperature: number;
   systemPrompt: string;
   workingDirectory: string;

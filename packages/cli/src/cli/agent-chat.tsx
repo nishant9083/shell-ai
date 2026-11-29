@@ -232,6 +232,7 @@ ${content}
         return;
 
       case 'clear':
+        this.agentProcessor.clearHistory();
         this.messages = this.messages.map(msg => ({
           ...msg,
           display: false,
@@ -247,6 +248,7 @@ ${content}
           const isAvailable = await this.client.isModelAvailable(args[0]);
           if (isAvailable) {
             this.configManager.updateConfig({ currentModel: args[0] });
+            await this.agentProcessor.setModel(args[0]);
             responseMessage.content = `🔄 Switched to model: ${args[0]}`;
           } else {
             responseMessage.content = `❌ Model not available: ${args[0]}`;
@@ -296,7 +298,9 @@ BASIC COMMANDS:
   /quit, /exit   - Exit the chat
   /clear         - Clear conversation history
   /model [name]  - Switch AI model or show current model
-  /status        - Show agent status and capabilities
+  /info          - Show agent status and capabilities
+  /mcp           - Show MCP server status
+  Ctrl+L         - Toggle the log viewer
 
 AUTOCOMPLETE FEATURES:
   / + commands   - Type / to see available commands with descriptions

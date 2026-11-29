@@ -113,7 +113,7 @@ export const SearchFileContentTool = new DynamicStructuredTool({
             results.push(fileResult);
             totalMatches += fileResult.totalMatches;
           }
-        } catch (_error) {
+        } catch {
           // Skip files that can't be read (binary files, permission issues, etc.)
           continue;
         }
@@ -541,7 +541,7 @@ async function findMatches(
         });
       }
     }
-  } catch (_error) {
+  } catch {
     // Skip directories that can't be read due to permissions
     return;
   }

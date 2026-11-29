@@ -8,21 +8,21 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces",
+    "build": "npm run build:core && npm run build:cli",
     "build:core": "npm run build --workspace @shell-ai/core",
     "build:cli": "npm run build --workspace @shell-ai/cli",
-    "dev": "npm run dev --workspace @shell-ai/cli",
-    "start": "npm run start --workspace @shell-ai/cli",
+    "dev": "npm run dev --workspace @shell-ai/cli --",
+    "start": "npm run start --workspace @shell-ai/cli --",
     "clean": "npm run clean --workspaces && rimraf dist node_modules/.cache",
     "lint": "eslint packages",
     "lint:fix": "eslint packages --fix",
     "type-check": "npm run type-check --workspaces",
-    "test": "jest",
-    "test:core": "npm run test --workspace @shell-ai/core",
-    "test:cli": "npm run test --workspace @shell-ai/cli",
-    "test:integration": "jest packages/core/src/__tests__/integration.test.ts packages/cli/src/__tests__/cli-integration.test.ts",
-    "test:coverage": "jest --coverage",
-    "test:watch": "jest --watch",
+    "test": "vitest run",
+    "test:core": "vitest run packages/core",
+    "test:cli": "vitest run packages/cli",
+    "test:integration": "vitest run packages/cli",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
     "prepare": "husky install",
     "version": "node scripts/version.js",
     "prepublishOnly": "npm run build && npm run test && npm run lint:check",
@@ -30,13 +30,14 @@
     "postpack": "npm run clean",
     "publish:cli": "npm publish --workspace @shell-ai/cli --access public",
     "publish:core": "npm publish --workspace @shell-ai/core --access public",
-    "publish:all": "npm run publish:core && npm run publish:cli"
+    "publish:all": "npm run publish:core && npm run publish:cli",
+    "lint:check": "eslint packages --max-warnings=0"
   },
   "devDependencies": {
-    "@jest/globals": "^30.0.5",
     "@types/node": "^20.10.0",
     "@typescript-eslint/eslint-plugin": "^6.15.0",
     "@typescript-eslint/parser": "^6.15.0",
+    "@vitest/coverage-v8": "^3.2.7",
     "eslint": "^8.56.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-import": "^2.29.1",
@@ -46,7 +47,8 @@
     "lint-staged": "^15.2.0",
     "prettier": "^3.1.1",
     "rimraf": "^5.0.5",
-    "typescript": "^5.3.3"
+    "typescript": "^5.3.3",
+    "vitest": "^3.2.7"
   },
   "engines": {
     "node": ">=20.18.1",
@@ -87,9 +89,9 @@
     ]
   },
   "dependencies": {
-    "@eslint/js": "^9.33.0",    
+    "@eslint/js": "^9.33.0",
     "@types/uuid": "^10.0.0",
-    "ink-testing-library": "^4.0.0",    
+    "ink-testing-library": "^4.0.0",
     "typescript-eslint": "^8.39.1",
     "uuid": "^11.1.0"
   }

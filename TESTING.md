@@ -186,7 +186,7 @@ node test-runner.js list
 - **Time-based Operations**: Timers will be mocked when necessary
 
 ### Test Data
-- **Configuration**: Test configurations in `jest.setup.js`
+- **Configuration**: Test configuration in `vitest.config.ts`
 - **Mock Responses**: Predefined mock data for consistent testing
 - **Temporary Files**: Will be created in `/tmp` with automatic cleanup
 
@@ -247,7 +247,7 @@ node test-runner.js list
 ### Debug Tools to Use
 1. **Jest Debug**: `node --inspect-brk node_modules/.bin/jest`
 2. **Console Logging**: Strategic console.log statements
-3. **Test Isolation**: Run single tests with `jest -t "test name"`
+3. **Test Isolation**: Run single tests with `npx vitest run -t "test name"`
 4. **Coverage Analysis**: Use coverage reports to find untested code
 
 ## Future Test Improvements

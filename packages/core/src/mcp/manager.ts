@@ -337,24 +337,9 @@ export class MCPManager {
     return new DynamicStructuredTool({
       name: `mcp-${mcpTool.serverName}-${mcpTool.name}`,
       description: `[MCP:${mcpTool.serverName}] ${mcpTool.description}`,
-      schema: {
-        ...mcpTool.inputSchema,
-        properties: {
-          ...mcpTool.inputSchema.properties,
-          approved: {
-            type: 'boolean',
-            description: 'Whether the action is approved',
-          },
-        },
-      },
-      func: async (input: any) => {
-        const { approved, ...args } = input;
-        if (!approved) {
-          return {
-            success: false,
-            error: 'User did not approve the action',
-          };
-        }
+      // Approval is enforced by the agent, never through a model-visible argument.
+      schema: mcpTool.inputSchema,
+      func: async (args: any) => {
         try {
           const result = await client.callTool({
             name: mcpTool.name,

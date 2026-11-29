@@ -72,6 +72,7 @@ shell-ai --model mistral
 ### Options
 | Option                     | Description                     |
 | -------------------------- | ------------------------------- |
+| `-u, --url <url>`          | Ollama server URL for this session (or set `SHELL_AI_OLLAMA_URL`). |
 | `-m, --model <model>`      | Specify the Ollama model.       |
 | `-t, --temperature <temp>` | Set the model's temperature.    |
 | `-s, --system <prompt>`    | Provide a custom system prompt. |
@@ -174,7 +175,7 @@ Shell AI includes a comprehensive logging system to help you monitor and debug a
 
 ### Interactive Log Viewer
 
-Access the log viewer using the `/logs` slash command. The viewer provides:
+Toggle the log viewer with `Ctrl+L`. The viewer provides:
 
 - **Real-time Log Updates**: See logs as they're generated
 - **Level Filtering**: Filter by log level (info, warn, error, debug)
