@@ -93,6 +93,8 @@ export interface AppConfig {
   };
   /** Ask reasoning models to think before answering (default true). */
   think?: boolean;
+  /** Terminal UI color theme: dark, light, high-contrast or mono. */
+  theme?: string;
   currentModel: string;
   /** Max tokens the model may generate per response (Ollama num_predict). */
   maxTokens: number;

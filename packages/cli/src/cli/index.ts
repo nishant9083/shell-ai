@@ -5,6 +5,7 @@ import { ConfigManager, MCPManager, PERMISSION_MODES, logger, toolRegistry } fro
 
 import { startTui } from '../tui/index.js';
 
+import { ensureModelInstalled } from './onboarding.js';
 import { AgentAdapter } from './agent-adapter.js';
 import { OUTPUT_FORMATS, buildPrompt, readStdin, runHeadless } from './headless.js';
 
@@ -49,6 +50,11 @@ export async function main(): Promise<void> {
       // Initialize core components
       const ollamaUrl = options.url ?? process.env.SHELL_AI_OLLAMA_URL;
       const configManager = new ConfigManager(ollamaUrl, options.model);
+      // First run with an empty Ollama: offer to download a model instead of failing.
+      if (!options.print && !(await ensureModelInstalled(configManager.getConfig()))) {
+        process.exitCode = 1;
+        return;
+      }
       if (!(await configManager.initialize())) {
         return;
       }

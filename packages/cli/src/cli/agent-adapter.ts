@@ -3,6 +3,7 @@ import * as path from 'path';
 import {
   Agent,
   CoreToolServices,
+  ModelInfo,
   PermissionMode,
   ProviderMessage,
   agentCommandEnv,
@@ -286,6 +287,33 @@ export class AgentAdapter {
 
   async listModelNames(): Promise<string[]> {
     return (await this.provider.listModels()).map(m => m.name);
+  }
+
+  /** Capabilities and context length of a model (for the model picker and /doctor). */
+  getModelDetails(model: string): Promise<ModelInfo> {
+    return this.provider.getModelInfo(model);
+  }
+
+  getProvider(): Provider {
+    return this.provider;
+  }
+
+  /** Apply settings that can change without a restart. */
+  applySettings(settings: {
+    temperature?: number;
+    maxTokens?: number;
+    contextWindow?: number;
+    think?: boolean;
+  }): void {
+    this.agent.updateOptions(settings);
+  }
+
+  /** Text of the agent's most recent answer, if any. */
+  lastAnswer(): string | undefined {
+    const last = [...this.agent.getHistory()]
+      .reverse()
+      .find(m => m.role === 'assistant' && m.content.trim());
+    return last?.content;
   }
 
   async setModel(model: string): Promise<void> {

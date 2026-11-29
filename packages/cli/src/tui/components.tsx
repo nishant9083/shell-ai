@@ -804,3 +804,152 @@ export function StatusLine(props: {
     </Box>
   );
 }
+
+// ── picker overlay ──────────────────────────────────────────────────────
+
+export function PickerView(props: {
+  title: string;
+  items: {
+    value: string;
+    label: string;
+    description?: string;
+    badges?: string[];
+    current?: boolean;
+  }[];
+  selected: number;
+  filter: EditorState;
+}) {
+  const { theme, glyphs, width } = useUi();
+  const size = 10;
+  const start = Math.min(
+    Math.max(0, props.selected - size + 1),
+    Math.max(0, props.items.length - size)
+  );
+  const visible = props.items.slice(start, start + size);
+  const labelWidth = Math.min(
+    Math.max(12, ...visible.map(i => i.label.length + (i.current ? 2 : 0))) + 2,
+    Math.floor(width * 0.45)
+  );
+  return (
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={c(theme, theme.accent)}
+      paddingX={1}
+      marginTop={1}
+      width={width}
+    >
+      <Box justifyContent="space-between">
+        <Text bold color={c(theme, theme.accent)}>
+          {props.title}
+        </Text>
+        <Text color={c(theme, theme.muted)}>
+          {props.items.length ? `${props.selected + 1}/${props.items.length}` : 'no matches'}
+        </Text>
+      </Box>
+      <Box>
+        <Text color={c(theme, theme.muted)}>Filter: </Text>
+        <EditorText editor={props.filter} placeholder="type to filter" />
+      </Box>
+      <Box flexDirection="column" marginTop={1}>
+        {visible.map((item, i) => {
+          const selected = start + i === props.selected;
+          const label = `${item.label}${item.current ? ` ${glyphs.ok}` : ''}`;
+          const extra = [item.description, item.badges?.length ? `[${item.badges.join(', ')}]` : '']
+            .filter(Boolean)
+            .join('  ');
+          return (
+            <Box key={item.value}>
+              <Text color={c(theme, selected ? theme.accent : theme.text)} bold={selected}>
+                {selected ? glyphs.prompt : ' '} {truncateEnd(label, labelWidth).padEnd(labelWidth)}
+              </Text>
+              <Text color={c(theme, theme.muted)} wrap="truncate-end">
+                {truncateEnd(extra, Math.max(0, width - labelWidth - 8))}
+              </Text>
+            </Box>
+          );
+        })}
+      </Box>
+      <Text color={c(theme, theme.muted)}>
+        ↑↓ move {glyphs.bullet} Enter select {glyphs.bullet} Esc cancel
+      </Text>
+    </Box>
+  );
+}
+
+// ── log screen ──────────────────────────────────────────────────────────
+
+export interface LogLine {
+  timestamp: Date;
+  level: string;
+  source?: string;
+  message: string;
+}
+
+export function LogScreen(props: {
+  logs: LogLine[];
+  filter: string;
+  scroll: number;
+  rows: number;
+  file?: string | null;
+}) {
+  const { theme, glyphs, width } = useUi();
+  const filtered =
+    props.filter === 'all' ? props.logs : props.logs.filter(l => l.level === props.filter);
+  const height = Math.max(5, props.rows - 8);
+  const end = Math.max(0, filtered.length - props.scroll);
+  const visible = filtered.slice(Math.max(0, end - height), end);
+  const levelColor = (level: string) =>
+    level === 'error'
+      ? theme.danger
+      : level === 'warn'
+        ? theme.warning
+        : level === 'debug'
+          ? theme.muted
+          : theme.info;
+  const filters = ['all', 'info', 'warn', 'error'];
+  return (
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={c(theme, theme.border)}
+      paddingX={1}
+      marginTop={1}
+      width={width}
+    >
+      <Box justifyContent="space-between">
+        <Text bold>Logs</Text>
+        <Text>
+          {filters.map((f, i) => (
+            <Text
+              key={f}
+              color={c(theme, f === props.filter ? theme.accent : theme.muted)}
+              bold={f === props.filter}
+            >
+              {i > 0 ? '  ' : ''}
+              {i + 1} {f}
+            </Text>
+          ))}
+        </Text>
+      </Box>
+      {visible.length === 0 ? (
+        <Text color={c(theme, theme.muted)}>No entries.</Text>
+      ) : (
+        visible.map((l, i) => (
+          <Text key={i} wrap="truncate-end">
+            <Text color={c(theme, theme.muted)}>{l.timestamp.toISOString().slice(11, 19)} </Text>
+            <Text color={c(theme, levelColor(l.level))}>{l.level.toUpperCase().padEnd(5)} </Text>
+            {l.source ? <Text color={c(theme, theme.muted)}>[{l.source}] </Text> : null}
+            {truncateEnd(l.message, width - 30)}
+          </Text>
+        ))
+      )}
+      <Text color={c(theme, theme.muted)}>
+        {filtered.length} entries{props.scroll ? ` (scrolled ${props.scroll})` : ''} {glyphs.bullet}{' '}
+        ↑↓ PgUp/PgDn scroll {glyphs.bullet} 1-4 filter {glyphs.bullet} c clear {glyphs.bullet} q/Esc
+        close
+        {props.file ? ` ${glyphs.bullet} ${truncateMiddle(props.file, 40)}` : ''}
+      </Text>
+    </Box>
+  );
+}

@@ -6,7 +6,8 @@ import { AgentAdapter } from '../cli/agent-adapter.js';
 
 import { App } from './App.js';
 import { TuiController } from './controller.js';
-import { resolveGlyphs, resolveTheme } from './theme.js';
+import { setListBullet } from './markdown.js';
+import { resolveGlyphs } from './theme.js';
 
 export interface StartTuiOptions {
   configManager: ConfigManager;
@@ -45,6 +46,7 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     adapter,
     configManager: options.configManager,
     mcpManager: options.mcpManager,
+    theme: options.theme,
     onExit: () => {
       if (exiting) return;
       exiting = true;
@@ -55,28 +57,17 @@ export async function startTui(options: StartTuiOptions): Promise<void> {
     },
   });
 
-  const resumed = adapter.getResumedMessageCount();
-  if (resumed > 0) {
-    controller.dispatch({
-      type: 'notice',
-      tone: 'success',
-      text: `Resumed session ${adapter.getSessionId()} (${resumed} messages). The agent remembers that conversation.`,
-    });
-  }
-
   if (interactive) stdout.write(BRACKETED_PASTE_ON + HIDE_CURSOR);
   process.once('exit', restoreTerminal);
 
+  const glyphs = resolveGlyphs(options.ascii === true ? false : undefined);
+  setListBullet(glyphs.prompt === '›' ? '•' : '-');
+
   const instance = render(
-    <App
-      controller={controller}
-      theme={resolveTheme(options.theme)}
-      glyphs={resolveGlyphs(options.ascii === true ? false : undefined)}
-      version={options.version}
-      cwd={process.cwd()}
-    />,
+    <App controller={controller} glyphs={glyphs} version={options.version} cwd={process.cwd()} />,
     { exitOnCtrlC: false, patchConsole: true }
   );
+  void controller.startupChecks();
 
   instance.waitUntilExit().then(async () => {
     restoreTerminal();

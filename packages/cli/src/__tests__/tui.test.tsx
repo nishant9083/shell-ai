@@ -202,6 +202,14 @@ function fakeAdapter(script: (adapter: any, prompt: string) => AsyncGenerator<an
     }),
     getMode: () => mode,
     setMode: (m: string) => (mode = m),
+    getResumedMessageCount: () => 0,
+    getModelDetails: async (name: string) => ({
+      name,
+      contextLength: 32768,
+      parameterSize: '8B',
+      capabilities: { tools: name !== 'other-model', thinking: true, vision: false },
+    }),
+    resumeSession: vi.fn(),
     getSessionId: () => 'session-1',
     getEnvironment: () => ({ gitBranch: 'main', shells: [] }),
     setApprovalHandler(fn: any) {

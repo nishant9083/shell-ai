@@ -10,6 +10,7 @@ import {
   PERMISSION_MODES,
   PermissionMode,
   applyEdits,
+  discoverInstructions,
   logger,
   projectDataDir,
   readJsonFile,
@@ -19,7 +20,20 @@ import {
 
 import type { AgentAdapter } from '../cli/agent-adapter.js';
 
-import { COMMANDS, CommandContext, addProjectNote, runCommand } from './commands.js';
+import {
+  COMMANDS,
+  CONFIG_KEYS,
+  CommandContext,
+  CommandResult,
+  PickerKind,
+  SessionStats,
+  THEMES,
+  addProjectNote,
+  emptyStats,
+  findCommand,
+  formatConfigValue,
+  runCommand,
+} from './commands.js';
 import { EditorState, EMPTY_EDITOR, History, applyKey } from './editor.js';
 import { Key } from './keys.js';
 import { Action, AppState, ApprovalView, initialState, reducer } from './store.js';
@@ -39,7 +53,32 @@ export interface CompletionState {
   to: number;
 }
 
+export interface PickerItem {
+  value: string;
+  label: string;
+  description?: string;
+  badges?: string[];
+  current?: boolean;
+}
+
+export interface PickerState {
+  title: string;
+  items: PickerItem[];
+  selected: number;
+  filter: EditorState;
+  hint?: string;
+  onSelect: (item: PickerItem) => void | Promise<void>;
+}
+
+export type LogLevelFilter = 'all' | 'info' | 'warn' | 'error';
+
 export interface ViewState extends AppState {
+  picker?: PickerState;
+  screen?: 'logs';
+  logFilter: LogLevelFilter;
+  /** Lines scrolled up from the newest log entry. */
+  logScroll: number;
+  themeName: string;
   editor: EditorState;
   completion?: CompletionState;
   /** Selected option in the approval dialog, and feedback text when "tell the agent" is chosen. */
@@ -113,6 +152,8 @@ export interface ControllerOptions {
   /** Called to clear the terminal (e.g. /clear). */
   onClearScreen?: () => void;
   historyFile?: string;
+  /** Initial theme (overrides the config). */
+  theme?: string;
 }
 
 export class TuiController {
@@ -129,10 +170,16 @@ export class TuiController {
   private hintTimer: NodeJS.Timeout | null = null;
   private fileIndex: string[] | null = null;
   private modelCache: string[] | null = null;
+  private stats: SessionStats = emptyStats();
 
   constructor(private options: ControllerOptions) {
     const { adapter } = options;
-    this.ctx = { adapter, configManager: options.configManager, mcpManager: options.mcpManager };
+    this.ctx = {
+      adapter,
+      configManager: options.configManager,
+      mcpManager: options.mcpManager,
+      stats: () => ({ ...this.stats }),
+    };
     this.historyFile =
       options.historyFile ?? path.join(projectDataDir(process.cwd()), 'history.json');
     this.history = new History(readJsonFile<string[]>(this.historyFile, []));
@@ -146,8 +193,43 @@ export class TuiController {
       editor: EMPTY_EDITOR,
       approvalChoice: 0,
       epoch: 0,
+      logFilter: 'all',
+      logScroll: 0,
+      themeName: options.theme ?? options.configManager.getConfig().theme ?? 'dark',
     };
     adapter.setApprovalHandler(request => this.requestApproval(request));
+
+    // A resumed session shows its earlier conversation.
+    const resumed = adapter.getResumedMessageCount();
+    if (resumed > 0) {
+      this.dispatch({ type: 'load-history', messages: adapter.getAgent().getHistory() });
+      this.notice(`Resumed session ${adapter.getSessionId()} (${resumed} messages).`, 'success');
+    }
+  }
+
+  /** One-time checks shown after the UI starts: weak model setup, missing AGENTS.md. */
+  async startupChecks(): Promise<void> {
+    try {
+      const info = await this.options.adapter.getAgent().getModelInfo();
+      if (!info.capabilities.tools) {
+        this.notice(
+          `${info.name} has no native tool calling, so Shell AI uses a text protocol. A tool-capable model (for example qwen3) gives better results; switch with /model.`,
+          'warn'
+        );
+      }
+    } catch (error) {
+      this.dispatch({
+        type: 'error',
+        message: (error as Error).message,
+        hint: 'Run /doctor to check your setup.',
+      });
+    }
+    if (discoverInstructions().filter(f => f.scope === 'project').length === 0) {
+      this.notice(
+        'Tip: run /init to create an AGENTS.md that teaches the agent about this project.',
+        'info'
+      );
+    }
   }
 
   // ── store ──────────────────────────────────────────────────────────────
@@ -194,6 +276,8 @@ export class TuiController {
     // (terminal copy on Linux) therefore never quits on its own (issue #2).
     if (key.name === 'ctrl' && key.text === 'c') return this.onCtrlC();
     if (this.state.approval) return this.handleApprovalKey(key);
+    if (this.state.screen === 'logs') return this.handleLogKey(key);
+    if (this.state.picker) return this.handlePickerKey(key);
 
     if (key.name === 'shift-tab') return this.cycleMode();
     if (key.name === 'ctrl' && key.text === 't') return this.toggle('thinking');
@@ -296,15 +380,219 @@ export class TuiController {
     this.options.onExit();
   }
 
+  /**
+   * Toggle a display setting and reprint the transcript with it, so earlier tool output
+   * and thinking expand or collapse too (printed scrollback cannot change in place).
+   */
   private toggle(setting: 'thinking' | 'verbose'): void {
     if (setting === 'thinking') {
       const showThinking = !this.state.showThinking;
       this.set({ showThinking });
-      this.showHint(showThinking ? 'Showing model thinking' : 'Hiding model thinking');
+      this.redraw();
+      this.showHint(
+        showThinking ? 'Showing model thinking (Ctrl+T to hide)' : 'Hiding model thinking'
+      );
     } else {
       const verbose = !this.state.verbose;
       this.set({ verbose });
-      this.showHint(verbose ? 'Showing full tool output' : 'Showing compact tool output');
+      this.redraw();
+      this.showHint(
+        verbose ? 'Showing full tool output (Ctrl+O to collapse)' : 'Showing compact tool output'
+      );
+    }
+  }
+
+  // ── pickers ────────────────────────────────────────────────────────────
+
+  openPicker(picker: Omit<PickerState, 'selected' | 'filter'>): void {
+    const current = Math.max(
+      0,
+      picker.items.findIndex(i => i.current)
+    );
+    this.set({
+      picker: { ...picker, selected: current, filter: EMPTY_EDITOR },
+      completion: undefined,
+    });
+  }
+
+  /** Items matching the picker's filter text. */
+  pickerItems(): PickerItem[] {
+    const picker = this.state.picker;
+    if (!picker) return [];
+    const query = picker.filter.value.trim();
+    if (!query) return picker.items;
+    return picker.items
+      .map(item => ({
+        item,
+        score: Math.max(
+          fuzzyScore(query, item.label),
+          fuzzyScore(query, item.description ?? '') - 100
+        ),
+      }))
+      .filter(x => x.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .map(x => x.item);
+  }
+
+  private handlePickerKey(key: Key): void {
+    const picker = this.state.picker!;
+    const items = this.pickerItems();
+    if (key.name === 'escape') return this.set({ picker: undefined });
+    if (key.name === 'up') {
+      return this.set({
+        picker: {
+          ...picker,
+          selected: (picker.selected - 1 + items.length) % Math.max(1, items.length),
+        },
+      });
+    }
+    if (key.name === 'down' || key.name === 'tab') {
+      return this.set({
+        picker: { ...picker, selected: (picker.selected + 1) % Math.max(1, items.length) },
+      });
+    }
+    if (key.name === 'return') {
+      const item = items[picker.selected];
+      this.set({ picker: undefined });
+      if (item)
+        void Promise.resolve(picker.onSelect(item)).catch(error =>
+          this.notice((error as Error).message, 'error')
+        );
+      return;
+    }
+    const { state } = applyKey(picker.filter, key);
+    this.set({ picker: { ...picker, filter: state, selected: 0 } });
+  }
+
+  private async openNamedPicker(kind: PickerKind): Promise<void> {
+    const { adapter, configManager } = this.options;
+    switch (kind) {
+      case 'mode':
+        return this.openPicker({
+          title: 'Permission mode',
+          items: [
+            { value: 'default', label: 'default', description: 'Ask before edits and commands' },
+            {
+              value: 'acceptEdits',
+              label: 'acceptEdits',
+              description: 'Apply file edits without asking; ask for commands',
+            },
+            { value: 'plan', label: 'plan', description: 'Read-only investigation, then a plan' },
+            {
+              value: 'bypass',
+              label: 'bypass',
+              description: 'Never ask (destructive commands are still blocked)',
+            },
+          ].map(i => ({ ...i, current: i.value === adapter.getMode() })),
+          onSelect: item =>
+            this.applyResult(
+              {
+                kind: 'mode',
+                mode: item.value as PermissionMode,
+                text: `Permission mode: ${item.value}`,
+              },
+              true
+            ),
+        });
+      case 'theme':
+        return this.openPicker({
+          title: 'Theme',
+          items: THEMES.map(t => ({ value: t, label: t, current: t === this.state.themeName })),
+          onSelect: async item =>
+            this.applyResult(await runCommand(`/theme ${item.value}`, this.ctx)),
+        });
+      case 'session': {
+        const sessions = adapter.listSessions();
+        if (sessions.length === 0) return this.notice('No saved sessions for this project yet.');
+        return this.openPicker({
+          title: 'Resume a session',
+          items: sessions.slice(0, 50).map(s => ({
+            value: s.id,
+            label: s.title,
+            description: `${s.updatedAt.slice(0, 16).replace('T', ' ')} · ${s.messageCount} msgs · ${s.model}`,
+            current: s.id === adapter.getSessionId(),
+          })),
+          onSelect: async item =>
+            this.applyResult(await runCommand(`/resume ${item.value}`, this.ctx)),
+        });
+      }
+      case 'config': {
+        const config = configManager.getConfig();
+        return this.openPicker({
+          title: 'Settings (Enter to edit)',
+          items: Object.entries(CONFIG_KEYS).map(([key, spec]) => ({
+            value: key,
+            label: key,
+            description: `${formatConfigValue(config, key)} · ${spec.describe}`,
+          })),
+          onSelect: item => {
+            const value = `/config ${item.value} `;
+            this.set({ editor: { value, cursor: value.length } });
+            this.showHint(`Type the new value for ${item.value} and press Enter`, 4000);
+          },
+        });
+      }
+      case 'model': {
+        this.set({ busy: true, status: 'Loading models…', turnStartedAt: Date.now() });
+        let names: string[] = [];
+        try {
+          names = await adapter.listModelNames();
+        } catch (error) {
+          this.set({ busy: false, status: undefined });
+          return this.notice(`Could not list models: ${(error as Error).message}`, 'error');
+        }
+        // Capabilities make the choice easier; fetch them in parallel, best-effort.
+        const details = await Promise.all(
+          names.map(n => adapter.getModelDetails(n).catch(() => undefined))
+        );
+        this.set({ busy: false, status: undefined, turnStartedAt: undefined });
+        const current = adapter.getAgent().getModel();
+        return this.openPicker({
+          title: 'Model',
+          items: names.map((name, i) => {
+            const info = details[i];
+            const badges = info
+              ? [
+                  info.capabilities.tools ? 'tools' : 'no tools',
+                  info.capabilities.thinking ? 'thinking' : '',
+                  info.capabilities.vision ? 'vision' : '',
+                  info.contextLength ? `${Math.round(info.contextLength / 1024)}k ctx` : '',
+                ].filter(Boolean)
+              : [];
+            return {
+              value: name,
+              label: name,
+              description: info?.parameterSize,
+              badges,
+              current: name === current,
+            };
+          }),
+          onSelect: async item =>
+            this.applyResult(await runCommand(`/model ${item.value}`, this.ctx)),
+        });
+      }
+    }
+  }
+
+  // ── log screen ─────────────────────────────────────────────────────────
+
+  private handleLogKey(key: Key): void {
+    const filters: LogLevelFilter[] = ['all', 'info', 'warn', 'error'];
+    if (key.name === 'escape' || (key.name === 'char' && key.text === 'q')) {
+      return this.set({ screen: undefined, logScroll: 0 });
+    }
+    if (key.name === 'up') return this.set({ logScroll: this.state.logScroll + 1 });
+    if (key.name === 'down') return this.set({ logScroll: Math.max(0, this.state.logScroll - 1) });
+    if (key.name === 'pageup') return this.set({ logScroll: this.state.logScroll + 10 });
+    if (key.name === 'pagedown')
+      return this.set({ logScroll: Math.max(0, this.state.logScroll - 10) });
+    if (key.name === 'end') return this.set({ logScroll: 0 });
+    if (key.name === 'char' && key.text && '1234'.includes(key.text)) {
+      return this.set({ logFilter: filters[Number(key.text) - 1], logScroll: 0 });
+    }
+    if (key.name === 'char' && key.text === 'c') {
+      logger.clear();
+      return this.set({ logScroll: 0 });
     }
   }
 
@@ -345,7 +633,7 @@ export class TuiController {
     let items: Completion[] = [];
     let from = 0;
 
-    const argMatch = before.match(/^\/(model|resume|mode)\s+(\S*)$/);
+    const argMatch = before.match(/^\/(model|resume|mode|theme|config)\s+(\S*)$/);
     if (/^\/\S*$/.test(before)) {
       const query = before.slice(1);
       items = COMMANDS.map(c => ({ c, score: fuzzyScore(query, c.name) }))
@@ -361,7 +649,15 @@ export class TuiController {
       const [, cmd, query] = argMatch;
       from = cursor - query.length;
       let options: Completion[] = [];
-      if (cmd === 'mode') {
+      if (cmd === 'theme') {
+        options = THEMES.map(t => ({ value: t, label: t }));
+      } else if (cmd === 'config') {
+        options = Object.entries(CONFIG_KEYS).map(([k, s]) => ({
+          value: `${k} `,
+          label: k,
+          description: s.describe,
+        }));
+      } else if (cmd === 'mode') {
         options = PERMISSION_MODES.map(m => ({ value: m, label: m }));
       } else if (cmd === 'resume') {
         options = this.options.adapter
@@ -443,38 +739,90 @@ export class TuiController {
     void this.process(input);
   }
 
+  /** Apply what a command returned. `applyMode` sets the mode when a picker chose it. */
+  private async applyResult(result: CommandResult, applyMode = false): Promise<void> {
+    switch (result.kind) {
+      case 'text':
+        this.notice(result.text, result.tone ?? 'info', result.markdown);
+        break;
+      case 'prompt':
+        await this.runAgent(result.prompt);
+        break;
+      case 'new':
+        // New conversation: fresh agent history, new session, clean screen.
+        this.options.adapter.clearHistory();
+        this.options.onClearScreen?.();
+        this.dispatch({ type: 'clear-transcript' });
+        this.stats = emptyStats();
+        this.set({ epoch: this.state.epoch + 1, sessionId: this.options.adapter.getSessionId() });
+        break;
+      case 'clear-screen':
+        // Clear the screen only; the conversation (and the agent's memory of it) continues.
+        this.options.onClearScreen?.();
+        this.dispatch({ type: 'clear-transcript' });
+        this.set({ epoch: this.state.epoch + 1 });
+        this.showHint('Screen cleared; the conversation continues (/new starts over)', 3000);
+        break;
+      case 'exit':
+        this.exit();
+        return;
+      case 'mode':
+        if (applyMode) this.options.adapter.setMode(result.mode);
+        this.set({ mode: result.mode });
+        this.notice(result.text, 'success');
+        break;
+      case 'model':
+        this.set({ model: result.model, usage: undefined });
+        this.notice(result.text, 'success');
+        break;
+      case 'theme':
+        this.set({ themeName: result.theme });
+        this.redraw();
+        this.notice(result.text, 'success');
+        break;
+      case 'resumed':
+        this.options.onClearScreen?.();
+        this.dispatch({ type: 'clear-transcript' });
+        this.dispatch({
+          type: 'load-history',
+          messages: this.options.adapter.getAgent().getHistory(),
+        });
+        this.set({
+          epoch: this.state.epoch + 1,
+          sessionId: this.options.adapter.getSessionId(),
+          usage: undefined,
+        });
+        this.notice(result.text, 'success');
+        break;
+      case 'toggle':
+        this.toggle(result.setting);
+        break;
+      case 'picker':
+        await this.openNamedPicker(result.picker);
+        break;
+      case 'screen':
+        this.set({ screen: result.screen, logScroll: 0 });
+        break;
+    }
+  }
+
   private async process(input: string): Promise<void> {
     if (input.startsWith('/')) {
-      this.dispatch({ type: 'user', text: input });
-      const result = await runCommand(input, this.ctx);
-      switch (result.kind) {
-        case 'text':
-          this.notice(result.text, result.tone ?? 'info', result.markdown);
-          break;
-        case 'prompt':
-          await this.runAgent(result.prompt);
-          break;
-        case 'clear':
-          this.options.adapter.clearHistory();
-          this.options.onClearScreen?.();
-          this.dispatch({ type: 'clear-transcript' });
-          this.set({ epoch: this.state.epoch + 1, sessionId: this.options.adapter.getSessionId() });
-          break;
-        case 'exit':
-          this.exit();
-          return;
-        case 'mode':
-          this.set({ mode: result.mode });
-          this.notice(result.text, 'success');
-          break;
-        case 'model':
-          this.set({ model: result.model, usage: undefined });
-          this.notice(result.text, 'success');
-          break;
-        case 'toggle':
-          this.toggle(result.setting);
-          break;
+      const spec = findCommand(input.slice(1).split(/\s+/)[0] ?? '');
+      // Commands that only change the view are not echoed into the transcript.
+      const quiet = ['clear', 'new', 'thinking', 'verbose', 'logs'].includes(spec?.name ?? '');
+      if (!quiet) this.dispatch({ type: 'user', text: input });
+      if (spec?.slow)
+        this.set({ busy: true, status: `Running /${spec.name}…`, turnStartedAt: Date.now() });
+      let result: CommandResult;
+      try {
+        result = await runCommand(input, this.ctx);
+      } catch (error) {
+        result = { kind: 'text', tone: 'error', text: (error as Error).message };
+      } finally {
+        if (spec?.slow) this.set({ busy: false, status: undefined, turnStartedAt: undefined });
       }
+      await this.applyResult(result);
       return this.drainQueue();
     }
 
@@ -526,6 +874,20 @@ export class TuiController {
       return;
     }
     this.flushStream();
+    if (event.type === 'usage') {
+      this.stats.modelCalls++;
+      this.stats.promptTokens += event.usage.promptTokens;
+      this.stats.completionTokens += event.usage.completionTokens;
+      if (event.usage.tokensPerSecond) {
+        this.stats.tpsTotal += event.usage.tokensPerSecond;
+        this.stats.tpsSamples++;
+      }
+    } else if (event.type === 'tool_end') {
+      this.stats.toolCalls++;
+      if (!event.result.ok) this.stats.toolFailures++;
+    } else if (event.type === 'turn_start') {
+      this.stats.turns++;
+    }
     this.dispatch({ type: 'agent', event });
     if (event.type === 'turn_start') this.set({ model: event.model });
   }

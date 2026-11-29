@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Box, Static, useStdin, useStdout } from 'ink';
+import { logger } from '@shell-ai/core';
 
 import {
   ApprovalDialog,
   CompletionList,
   LiveRegion,
+  LogLine,
+  LogScreen,
+  PickerView,
   PromptBox,
   StatusLine,
   TodoPanel,
@@ -14,7 +18,18 @@ import {
 } from './components.js';
 import { TuiController } from './controller.js';
 import { parseKeys } from './keys.js';
-import { Glyphs, Theme } from './theme.js';
+import { Glyphs, resolveTheme } from './theme.js';
+
+/** Live log entries for the log screen. */
+function useLogs(active: boolean): LogLine[] {
+  const [logs, setLogs] = useState<LogLine[]>(() => logger.getLogs());
+  useEffect(() => {
+    if (!active) return;
+    setLogs(logger.getLogs());
+    return logger.addListener(entries => setLogs(entries));
+  }, [active]);
+  return logs;
+}
 
 function useTerminalSize(): { columns: number; rows: number } {
   const { stdout } = useStdout();
@@ -37,14 +52,15 @@ function useTerminalSize(): { columns: number; rows: number } {
 
 export interface AppProps {
   controller: TuiController;
-  theme: Theme;
   glyphs: Glyphs;
   version: string;
   cwd: string;
 }
 
-export function App({ controller, theme, glyphs, version, cwd }: AppProps) {
+export function App({ controller, glyphs, version, cwd }: AppProps) {
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
+  const theme = useMemo(() => resolveTheme(state.themeName), [state.themeName]);
+  const logs = useLogs(state.screen === 'logs');
   const { columns, rows } = useTerminalSize();
   const { internal_eventEmitter: emitter, setRawMode, isRawModeSupported } = useStdin();
 
@@ -106,6 +122,21 @@ export function App({ controller, theme, glyphs, version, cwd }: AppProps) {
             options={controller.approvalOptions()}
             choice={state.approvalChoice}
             feedback={state.approvalFeedback}
+          />
+        ) : state.screen === 'logs' ? (
+          <LogScreen
+            logs={logs}
+            filter={state.logFilter}
+            scroll={state.logScroll}
+            rows={rows}
+            file={logger.getLogFilePath()}
+          />
+        ) : state.picker ? (
+          <PickerView
+            title={state.picker.title}
+            items={controller.pickerItems()}
+            selected={state.picker.selected}
+            filter={state.picker.filter}
           />
         ) : (
           <>

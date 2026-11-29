@@ -99,7 +99,23 @@ $ shell-ai
 ```
 
 ### Slash Commands
-Type `/` to open the command palette. Main commands: `/help`, `/model`, `/mode`, `/plan`, `/undo`, `/compact`, `/context`, `/memory`, `/init`, `/sessions`, `/resume`, `/jobs`, `/mcp`, `/info`, `/logs`, `/clear`, `/exit`.
+Type `/` to open the command palette. `/model`, `/resume`, `/mode`, `/theme` and `/config` open a picker when used without arguments.
+
+| Command | What it does |
+| --- | --- |
+| `/new` | Start a new conversation |
+| `/clear` | Clear the screen (the conversation continues) |
+| `/model`, `/mode`, `/plan`, `/theme` | Model (with capability badges), permission mode, plan mode, colors |
+| `/undo` | Revert the last turn's file changes |
+| `/compact`, `/context`, `/usage` | Free up context, see what uses it, tokens and speed this session |
+| `/memory`, `/init` | Saved facts; have the agent write AGENTS.md |
+| `/sessions`, `/resume` | Saved conversations (resuming shows the earlier transcript) |
+| `/copy`, `/export` | Copy the last answer; save the conversation as Markdown |
+| `/tools`, `/permissions`, `/config` | Tools, allow/deny rules, settings |
+| `/doctor`, `/logs`, `/info`, `/mcp`, `/jobs` | Setup check, log viewer, paths, MCP status, background commands |
+| `/help`, `/exit` | Help; quit |
+
+On first run with an empty Ollama, Shell AI offers to download a recommended tool-capable model.
 
 ### Keyboard
 | Keys | Action |

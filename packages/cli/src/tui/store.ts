@@ -1,4 +1,10 @@
-import type { AgentEvent, PermissionMode, TodoItem, ToolKind } from '@shell-ai/core';
+import type {
+  AgentEvent,
+  PermissionMode,
+  ProviderMessage,
+  TodoItem,
+  ToolKind,
+} from '@shell-ai/core';
 
 /**
  * UI state, derived only from agent events and UI actions (no shared mutable arrays).
@@ -84,10 +90,70 @@ export type Action =
   | { type: 'queue'; queued: string[] }
   | { type: 'patch'; patch: Partial<AppState> }
   | { type: 'append-tool'; tool: ToolView }
-  | { type: 'clear-transcript' };
+  | { type: 'clear-transcript' }
+  | { type: 'load-history'; messages: ProviderMessage[] };
 
 let nextId = 1;
 const id = () => nextId++;
+
+/** What the user typed, without attached memories and file contents. */
+export function displayUserText(content: string): string {
+  let text = content.replace(/^<memory>[\s\S]*?<\/memory>\s*/, '');
+  const attached = [...text.matchAll(/<(?:file|directory) path="([^"]+)"/g)].map(m => m[1]);
+  text = text.replace(/\n*<(file|directory) path="[^"]*"[^>]*>[\s\S]*?<\/\1>/g, '').trim();
+  return attached.length ? `${text}\n(attached: ${attached.join(', ')})` : text;
+}
+
+/** Rebuild transcript items from saved conversation messages (for resumed sessions). */
+export function messagesToItems(messages: ProviderMessage[]): TranscriptItem[] {
+  const items: TranscriptItem[] = [];
+  const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
+  for (const message of messages) {
+    if (message.role === 'user') {
+      if (message.content.startsWith('<conversation_summary>')) {
+        items.push({
+          id: id(),
+          kind: 'notice',
+          tone: 'info',
+          text: 'Earlier conversation was summarized.',
+        });
+      } else {
+        items.push({ id: id(), kind: 'user', text: displayUserText(message.content) });
+      }
+    } else if (message.role === 'assistant') {
+      for (const call of message.toolCalls ?? []) {
+        calls.set(call.id, {
+          name: call.name,
+          input: typeof call.arguments === 'string' ? {} : call.arguments,
+        });
+      }
+      if (
+        message.content.trim() &&
+        message.content !== 'Understood. I will continue from this summary.'
+      ) {
+        items.push({ id: id(), kind: 'assistant', text: message.content });
+      }
+    } else if (message.role === 'tool') {
+      const call = calls.get(message.toolCallId);
+      const failed = message.content.startsWith('Error:');
+      items.push({
+        id: id(),
+        kind: 'tool',
+        tool: {
+          id: message.toolCallId,
+          name: call?.name ?? message.toolName,
+          input: call?.input ?? {},
+          status: failed ? 'error' : 'ok',
+          output: '',
+          result: message.content,
+          reason: failed ? message.content.replace(/^Error:\s*/, '').split('\n')[0] : undefined,
+          startedAt: 0,
+        },
+      });
+    }
+  }
+  return items;
+}
 
 export function initialState(
   init: Pick<AppState, 'model' | 'mode' | 'sessionId' | 'branch'>
@@ -327,6 +393,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, ...action.patch };
     case 'append-tool':
       return { ...state, items: [...state.items, { id: id(), kind: 'tool', tool: action.tool }] };
+    case 'load-history':
+      return { ...state, items: [...state.items, ...messagesToItems(action.messages)] };
     case 'clear-transcript':
       return { ...state, items: [{ id: id(), kind: 'banner' }], todos: [], usage: undefined };
     default:

@@ -28,6 +28,42 @@ function rendererFor(width: number): Marked {
   return marked;
 }
 
+/** List bullet used in rendered Markdown ("-" when Unicode is off). */
+let bullet = '•';
+
+export function setListBullet(symbol: string): void {
+  bullet = symbol;
+  cache.clear();
+}
+
+/**
+ * marked-terminal renders list items as "    * text" with deep indentation; tighten them
+ * to "  • text" and pull wrapped continuation lines in to match.
+ */
+export function tidyLists(rendered: string): string {
+  const lines = rendered.split('\n');
+  let shift = 0;
+  return lines
+    .map(line => {
+      // eslint-disable-next-line no-control-regex
+      const plain = line.replace(/\x1b\[[0-9;]*m/g, '');
+      const item = plain.match(/^( *)\* /);
+      if (item) {
+        const depth = Math.floor(item[1].length / 4);
+        const target = depth * 2;
+        shift = item[1].length - target;
+        const idx = line.indexOf('* ');
+        return `${' '.repeat(target)}${bullet} ${line.slice(idx + 2)}`;
+      }
+      if (shift > 0 && plain.startsWith(' '.repeat(shift + 2)) && plain.trim()) {
+        return line.slice(shift);
+      }
+      if (!plain.trim()) shift = 0;
+      return line;
+    })
+    .join('\n');
+}
+
 export function renderMarkdown(text: string, width: number): string {
   const w = Math.max(20, Math.floor(width));
   const key = `${w}\u0000${text}`;
@@ -35,7 +71,7 @@ export function renderMarkdown(text: string, width: number): string {
   if (hit !== undefined) return hit;
   let out: string;
   try {
-    out = String(rendererFor(w).parse(text, { async: false })).replace(/\n+$/, '');
+    out = tidyLists(String(rendererFor(w).parse(text, { async: false })).replace(/\n+$/, ''));
   } catch {
     out = text;
   }

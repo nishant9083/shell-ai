@@ -160,6 +160,34 @@ export class PermissionEngine {
     this.sessionAllow.push(parseRule(rule));
   }
 
+  /** Add a persistent allow or deny rule (the caller saves it to the config). */
+  addRule(kind: 'allow' | 'deny', rule: string): void {
+    (kind === 'allow' ? this.allow : this.deny).push(parseRule(rule));
+  }
+
+  /** Remove a rule from any list. Returns true if one was removed. */
+  removeRule(rule: string): boolean {
+    const target = formatRule(parseRule(rule));
+    let removed = false;
+    for (const list of [this.allow, this.deny, this.sessionAllow]) {
+      const index = list.findIndex(r => formatRule(r) === target);
+      if (index >= 0) {
+        list.splice(index, 1);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
+  getRules(): { allow: string[]; deny: string[]; session: string[]; trustedDirs: string[] } {
+    return {
+      allow: this.allow.map(formatRule),
+      deny: this.deny.map(formatRule),
+      session: this.sessionAllow.map(formatRule),
+      trustedDirs: [...this.trustedDirs],
+    };
+  }
+
   check(tool: AgentTool, input: Record<string, unknown>): PermissionDecision {
     if (tool.kind === 'exec' && typeof input.command === 'string') {
       if (isDestructiveCommand(input.command)) {
