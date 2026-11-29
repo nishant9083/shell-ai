@@ -6,7 +6,7 @@ import chalk from 'chalk';
 import lodash from 'lodash';
 
 import { AppConfig } from '../types/index.js';
-import { OllamaClient } from '../client/ollama-client.js';
+import { createProvider } from '../provider/factory.js';
 import { getCoreSystemPrompt } from '../prompts/prompts.js';
 import { logger } from '../utils/logger.js';
 
@@ -88,7 +88,6 @@ export class ConfigManager {
   private sessionOverrides: Partial<AppConfig> = {};
   private config: AppConfig;
   private configPath: string;
-  private client: OllamaClient;
 
   constructor(ollamaUrl?: string, currentModel?: string, configPath?: string) {
     this.configPath = configPath || this.getDefaultConfigPath();
@@ -97,12 +96,11 @@ export class ConfigManager {
     if (ollamaUrl) this.sessionOverrides.ollamaUrl = ollamaUrl;
     if (currentModel) this.sessionOverrides.currentModel = currentModel;
     this.config = this.compose();
-    this.client = new OllamaClient(this.config);
   }
 
   async initialize(): Promise<boolean> {
     try {
-      const availableModels = await this.client.listModels();
+      const availableModels = await createProvider(this.config).listModels();
       if (availableModels.length === 0) {
         logger.warn('No models available. Pull one with `ollama pull <model-name>`', 'config');
         console.error(

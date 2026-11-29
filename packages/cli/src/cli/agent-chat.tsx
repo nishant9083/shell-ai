@@ -9,12 +9,13 @@ import {
   toolRegistry,
   AgentCallbacks,
   MCPManager,
+  logger,
 } from '@shell-ai/core';
 
 import { AgentChatProps, ChatMessage, AgentAction } from '../types/index.js';
 import { ChatApp } from '../ui/App.js';
 
-import { LangGraphAgentAdapter } from './langgraph-agent-adapter.js';
+import { AgentAdapter } from './agent-adapter.js';
 import { AutocompleteManager, AutocompleteOption } from './autocomplete.js';
 
 export class InteractiveChat {
@@ -22,7 +23,7 @@ export class InteractiveChat {
   private memory: MemoryManager;
   private configManager: ConfigManager;
   private mcpManager: MCPManager;
-  private agentProcessor: LangGraphAgentAdapter;
+  private agentProcessor: AgentAdapter;
   private autocompleteManager: AutocompleteManager;
   private messages: ChatMessage[] = [];
   private systemPrompt?: string;
@@ -33,11 +34,7 @@ export class InteractiveChat {
     this.configManager = props.configManager;
     this.mcpManager = props.mcpManager;
     this.systemPrompt = props.systemPrompt;
-    this.agentProcessor = new LangGraphAgentAdapter({
-      client: this.client,
-      memory: this.memory,
-      configManager: this.configManager,
-    });
+    this.agentProcessor = new AgentAdapter({ configManager: this.configManager });
     this.autocompleteManager = new AutocompleteManager();
   }
 
@@ -245,8 +242,8 @@ ${content}
 
       case 'model':
         if (args.length > 0) {
-          const isAvailable = await this.client.isModelAvailable(args[0]);
-          if (isAvailable) {
+          const available: string[] = await this.agentProcessor.listModelNames().catch(() => []);
+          if (available.includes(args[0])) {
             this.configManager.updateConfig({ currentModel: args[0] });
             await this.agentProcessor.setModel(args[0]);
             responseMessage.content = `🔄 Switched to model: ${args[0]}`;
@@ -330,13 +327,21 @@ You can also reference specific files using @filename or @path/to/file.`;
     const config = this.configManager.getConfig();
     const tools = toolRegistry.list();
     const memoryStats = this.memory.getMemoryStats();
+    const agent = this.agentProcessor.getAgent();
+    const usage = this.agentProcessor.getLastUsage();
+    const contextLine = usage
+      ? `${usage.contextUsed} / ${usage.contextWindow} tokens (${Math.round((usage.contextUsed / usage.contextWindow) * 100)}%)${usage.tokensPerSecond ? `, ${usage.tokensPerSecond.toFixed(1)} tok/s` : ''}`
+      : `window ${agent.getContextWindow()} tokens`;
 
     return `📊 Shell AI Agent Status:
 
 🤖 MODEL: ${config.currentModel}
-🔗 OLLAMA: ${config.ollamaUrl}
+🔗 SERVER: ${config.ollamaUrl} (${config.provider ?? 'ollama'})
+📏 CONTEXT: ${contextLine}
+🛡️ PERMISSIONS: ${agent.permissions.getMode()} mode
 🧠 MEMORY: ${memoryStats.total} conversations stored
 🔧 TOOLS: ${tools.length} available (${config.enabledTools.length} enabled)
+📝 LOG FILE: ${logger.getLogFilePath() ?? 'disabled'}
 
 ENABLED TOOLS:
 ${tools

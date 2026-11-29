@@ -1,22 +1,10 @@
 /**
- * Approval policy for tool calls.
- *
- * Approval is enforced by the agent (see LangGraphAgent.wrapTool), never through a
- * model-visible tool argument, so the model cannot approve its own calls.
+ * Human-readable descriptions of tool calls for approval prompts. Whether a call needs
+ * approval is decided by the PermissionEngine.
  */
 
-const ALWAYS_CONFIRM = new Set(['shell-exec', 'file-write', 'file-edit']);
 const PREVIEW_LINES = 20;
 const PREVIEW_CHARS = 2000;
-
-/**
- * Whether a tool call must be approved by the user before it runs.
- */
-export function requiresApproval(toolName: string, input: Record<string, unknown> = {}): boolean {
-  if (ALWAYS_CONFIRM.has(toolName)) return true;
-  if (toolName === 'grep-replace') return input.dryRun !== true;
-  return toolName.startsWith('mcp');
-}
 
 function preview(text: unknown, prefix = '  '): string {
   const str = typeof text === 'string' ? text : (JSON.stringify(text, null, 2) ?? '');

@@ -37,7 +37,8 @@ export interface AIModel {
   };
 }
 
-export interface ToolResult {
+/** @deprecated v1 tool result shape; use ToolResult from tools/tool. */
+export interface LegacyToolResult {
   success: boolean;
   data?: unknown;
   error?: string;
@@ -48,7 +49,7 @@ export interface Tool {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
-  execute: (params: Record<string, unknown>) => Promise<ToolResult>;
+  execute: (params: Record<string, unknown>) => Promise<LegacyToolResult>;
 }
 
 export interface Plugin {
@@ -77,7 +78,21 @@ export interface CommandContext {
 }
 
 export interface AppConfig {
+  /** Model server type. `ollama` (default) or any OpenAI-compatible server. */
+  provider?: 'ollama' | 'openai-compat';
+  /** Model server URL (kept as `ollamaUrl` for v1 config compatibility). */
   ollamaUrl: string;
+  /** API key for OpenAI-compatible servers that need one. */
+  apiKey?: string;
+  /** Tool permission policy. */
+  permissions?: {
+    mode?: 'default' | 'acceptEdits' | 'plan' | 'bypass';
+    /** Rules like `shell-exec(npm test*)` or `web-search`. */
+    allow?: string[];
+    deny?: string[];
+  };
+  /** Ask reasoning models to think before answering (default true). */
+  think?: boolean;
   currentModel: string;
   /** Max tokens the model may generate per response (Ollama num_predict). */
   maxTokens: number;

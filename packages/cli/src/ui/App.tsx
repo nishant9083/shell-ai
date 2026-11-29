@@ -5,7 +5,7 @@ import { useState, useRef, useCallback, JSX } from 'react';
 import { ConfigManager } from '@shell-ai/core';
 
 import Autocomplete, { AutocompleteOption } from '../cli/autocomplete.js';
-import { LangGraphAgentAdapter } from '../cli/langgraph-agent-adapter.js';
+import { AgentAdapter } from '../cli/agent-adapter.js';
 import { ChatMessage, AgentAction } from '../types/index.js';
 import { useTerminalSize } from '../hooks/useTerminalSize.js';
 
@@ -15,7 +15,7 @@ import { LogViewer } from './LogViewer.js';
 
 type ChatAppProps = {
   configManager: ConfigManager;
-  agentProcessor: LangGraphAgentAdapter;
+  agentProcessor: AgentAdapter;
   messages: ChatMessage[];
   handleUserInput: (
     input: string,

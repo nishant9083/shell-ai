@@ -1,13 +1,19 @@
+import { randomUUID } from 'crypto';
+
 import { Command } from 'commander';
 import {
   ConfigManager,
   OllamaClient,
   MemoryManager,
   MCPManager,
+  PERMISSION_MODES,
+  logger,
   toolRegistry,
 } from '@shell-ai/core';
 
 import { InteractiveChat } from './agent-chat.js';
+import { AgentAdapter } from './agent-adapter.js';
+import { OUTPUT_FORMATS, buildPrompt, readStdin, runHeadless } from './headless.js';
 
 const packageJson = await import('../../package.json', {
   with: { type: 'json' },
@@ -28,6 +34,17 @@ export async function main(): Promise<void> {
       .option('-s, --system <prompt>', 'Set system prompt')
       .option('-t, --temperature <temp>', 'Set temperature (0-2)', parseFloat)
       .option('--max-tokens <tokens>', 'Set max tokens', parseInt)
+      .option('--mode <mode>', `Permission mode: ${PERMISSION_MODES.join(', ')}`)
+      .option('-p, --print <prompt>', 'Run one prompt non-interactively and print the result')
+      .option(
+        '--output-format <format>',
+        `Output for --print: ${OUTPUT_FORMATS.join(', ')}`,
+        'text'
+      )
+      .option(
+        '--allowed-tools <rules...>',
+        'Allow tool calls matching these rules without asking, e.g. "shell-exec(npm test*)"'
+      )
       .action(chatAction);
 
     async function chatAction(options: any) {
@@ -48,10 +65,59 @@ export async function main(): Promise<void> {
       if (options.system !== undefined) {
         configManager.updateConfig({ systemPrompt: options.system }, sessionOnly);
       }
+      if (options.mode !== undefined) {
+        if (!PERMISSION_MODES.includes(options.mode)) {
+          console.error(
+            `Unknown --mode "${options.mode}". Use one of: ${PERMISSION_MODES.join(', ')}`
+          );
+          process.exitCode = 1;
+          return;
+        }
+        const permissions = { ...configManager.getConfig().permissions, mode: options.mode };
+        configManager.updateConfig({ permissions }, sessionOnly);
+      }
+      if (options.allowedTools !== undefined) {
+        const current = configManager.getConfig().permissions ?? {};
+        const allow = [...(current.allow ?? []), ...(options.allowedTools as string[])];
+        configManager.updateConfig({ permissions: { ...current, allow } }, sessionOnly);
+      }
+      if (options.print !== undefined && !OUTPUT_FORMATS.includes(options.outputFormat)) {
+        console.error(
+          `Unknown --output-format "${options.outputFormat}". Use one of: ${OUTPUT_FORMATS.join(', ')}`
+        );
+        process.exitCode = 1;
+        return;
+      }
       const config = configManager.getConfig();
+      const logFile = logger.enableFileLogging();
+      logger.setContext({ sessionId: randomUUID().slice(0, 8) });
+      logger.info('Session started', 'cli', {
+        version,
+        model: config.currentModel,
+        provider: config.provider ?? 'ollama',
+        logFile,
+      });
+      if (options.print !== undefined) {
+        const mcpManager = new MCPManager();
+        await mcpManager.initialize();
+        toolRegistry.registerMultiple(mcpManager.getTools());
+        // Nobody can answer approval prompts here, so the adapter denies them.
+        const adapter = new AgentAdapter({ configManager });
+        const controller = new AbortController();
+        process.removeAllListeners('SIGINT');
+        process.once('SIGINT', () => controller.abort());
+        const prompt = buildPrompt(options.print, await readStdin());
+        const result = await runHeadless(adapter.getAgent(), prompt, {
+          format: options.outputFormat,
+          signal: controller.signal,
+        });
+        await mcpManager.shutdown();
+        await logger.close();
+        process.exitCode = result.exitCode;
+        return;
+      }
+
       const client = new OllamaClient(config);
-      // Learn the model's native context length so num_ctx never exceeds it.
-      await client.setModel(config.currentModel);
       const memory = new MemoryManager(
         config.memory.maxMessages,
         config.memory.persistToFile,
@@ -73,22 +139,14 @@ export async function main(): Promise<void> {
         maxTokens: options.maxTokens,
       });
 
+      if (process.stdout.isTTY) {
+        process.stdout.write('\x1B]0;Shell AI\x07');
+        process.once('exit', () => process.stdout.write('\x1B]0;\x07'));
+      }
       await chat.start();
     }
 
     await program.parseAsync(process.argv);
-
-    // Function to set terminal title
-    function setTerminalTitle(title: string): void {
-      process.stdout.write(`\x1B]0;${title}\x07`);
-      // Restore original title when exiting
-      process.on('exit', () => {
-        setTerminalTitle('');
-      });
-    }
-
-    // Set terminal title at program start
-    setTerminalTitle('Shell AI');
   } catch (error) {
     console.error(error);
   }

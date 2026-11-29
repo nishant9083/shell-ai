@@ -16,7 +16,8 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 process.on('exit', () => {
-  stdout.write('\x1B[?25h');
+  // Restore the cursor in interactive terminals; never write escapes into pipes.
+  if (stdout.isTTY) stdout.write('\x1B[?25h');
 });
 
 // Handle SIGINT (Ctrl+C) gracefully

@@ -1,34 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeToolCall, requiresApproval } from '../agent/approval.js';
-
-describe('requiresApproval', () => {
-  it('requires approval for shell, file writes and edits', () => {
-    expect(requiresApproval('shell-exec', { command: 'ls' })).toBe(true);
-    expect(requiresApproval('file-write', { path: 'a', content: '' })).toBe(true);
-    expect(requiresApproval('file-edit', { path: 'a' })).toBe(true);
-  });
-
-  it('requires approval for MCP tools', () => {
-    expect(requiresApproval('mcp-github-create_issue', {})).toBe(true);
-  });
-
-  it('requires approval for grep-replace unless it is a dry run', () => {
-    expect(requiresApproval('grep-replace', { pattern: 'a', replacement: 'b' })).toBe(true);
-    expect(requiresApproval('grep-replace', { pattern: 'a', replacement: 'b', dryRun: true })).toBe(
-      false
-    );
-  });
-
-  it('does not require approval for read-only tools', () => {
-    expect(requiresApproval('file-read', { path: 'a' })).toBe(false);
-    expect(requiresApproval('search-file-content', {})).toBe(false);
-  });
-
-  it('ignores a model-supplied approved flag', () => {
-    expect(requiresApproval('shell-exec', { command: 'rm -rf /', approved: true })).toBe(true);
-  });
-});
+import { describeToolCall } from '../agent/approval.js';
 
 describe('describeToolCall', () => {
   it('shows the shell command', () => {

@@ -1,0 +1,249 @@
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+import { PermissionEngine } from '../permissions/engine.js';
+import { ProviderUnavailableError } from '../errors/index.js';
+
+import { MockProvider, call, collect, done, makeAgent, makeTool, text } from './helpers.js';
+
+describe('Agent loop', () => {
+  it('streams a plain answer and finishes', async () => {
+    const provider = new MockProvider([[text('Hel'), text('lo'), done()]]);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('hi'));
+
+    expect(events.filter(e => e.type === 'text_delta').map(e => (e as any).text)).toEqual(['Hel', 'lo']);
+    expect(events).toContainEqual({ type: 'assistant_message', text: 'Hello', thinking: undefined });
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'complete' });
+    expect(provider.requests[0].messages[0]).toEqual({ role: 'system', content: 'You are a test agent.' });
+  });
+
+  it('asks for approval on every parallel exec call and honours each answer', async () => {
+    const executed = vi.fn();
+    const shell = makeTool('shell-exec', 'exec', input => executed(input.command));
+    const provider = new MockProvider([
+      [call('shell-exec', { command: 'rm -rf build' }), call('shell-exec', { command: 'npm test' }), done()],
+      [text('done'), done()],
+    ]);
+    const { agent, approvals } = makeAgent(provider, [shell], req =>
+      req.input.command === 'npm test' ? { decision: 'allow_once' } : { decision: 'deny' }
+    );
+
+    const events = await collect(agent.run('clean and test'));
+
+    expect(approvals).toHaveLength(2);
+    expect(executed).toHaveBeenCalledTimes(1);
+    expect(executed).toHaveBeenCalledWith('npm test');
+    expect(events.some(e => e.type === 'tool_denied')).toBe(true);
+  });
+
+  it('ignores an approved flag supplied by the model', async () => {
+    const executed = vi.fn();
+    const shell = makeTool('shell-exec', 'exec', () => executed());
+    const provider = new MockProvider([
+      [call('shell-exec', { command: 'whoami', approved: true }), done()],
+      [text('ok'), done()],
+    ]);
+    const { agent, approvals } = makeAgent(provider, [shell], () => ({ decision: 'deny' }));
+
+    await collect(agent.run('who am i'));
+
+    expect(approvals).toHaveLength(1);
+    expect(executed).not.toHaveBeenCalled();
+  });
+
+  it('runs consecutive read-only calls in parallel without approval', async () => {
+    const order: string[] = [];
+    const read = makeTool('file-read', 'read', async input => {
+      order.push(`start ${input.path}`);
+      await new Promise(r => setTimeout(r, 20));
+      order.push(`end ${input.path}`);
+      return 'content';
+    });
+    const provider = new MockProvider([
+      [call('file-read', { path: 'a' }), call('file-read', { path: 'b' }), done()],
+      [text('read both'), done()],
+    ]);
+    const { agent, approvals } = makeAgent(provider, [read]);
+
+    await collect(agent.run('read a and b'));
+
+    expect(approvals).toHaveLength(0);
+    expect(order.slice(0, 2)).toEqual(['start a', 'start b']);
+  });
+
+  it('keeps tool calls and results in history across turns, until cleared', async () => {
+    const read = makeTool('file-read', 'read', () => 'file body');
+    const provider = new MockProvider([
+      [call('file-read', { path: 'a' }), done()],
+      [text('it says file body'), done()],
+      [text('second answer'), done()],
+      [text('fresh'), done()],
+    ]);
+    const { agent } = makeAgent(provider, [read]);
+
+    await collect(agent.run('read a'));
+    await collect(agent.run('what did it say?'));
+    const second = provider.requests[2].messages;
+    expect(second.filter(m => m.role === 'tool')).toHaveLength(1);
+    expect(second.filter(m => m.role === 'user').map(m => m.content)).toEqual(['read a', 'what did it say?']);
+
+    agent.clearHistory();
+    await collect(agent.run('new topic'));
+    const third = provider.requests[3].messages;
+    expect(third.filter(m => m.role === 'user').map(m => m.content)).toEqual(['new topic']);
+  });
+
+  it('uses the text tool protocol for models without native tool support', async () => {
+    const read = makeTool('file-read', 'read', () => 'secret: pineapple');
+    const provider = new MockProvider(
+      [
+        [text('Let me look.\n<tool_call>{"name": "file-read", "arguments": {"path": "notes.md"}}</tool_call>'), done()],
+        [text('The secret is pineapple.'), done()],
+      ],
+      { tools: false, vision: false, thinking: false }
+    );
+    const { agent } = makeAgent(provider, [read]);
+
+    const events = await collect(agent.run('what is the secret?'));
+
+    expect(provider.requests[0].tools).toBeUndefined();
+    expect(provider.requests[0].messages[0].content).toContain('<tool_call>');
+    expect(events.some(e => e.type === 'tool_end' && e.result.ok)).toBe(true);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'Let me look.' }));
+  });
+
+  it('repairs misspelled tool names and string-typed arguments', async () => {
+    const seen = vi.fn();
+    const read = makeTool(
+      'file-read',
+      'read',
+      input => seen(input),
+      z.object({ path: z.string(), offset: z.number().optional() })
+    );
+    const provider = new MockProvider([
+      [call('read_file', '{"path": "a.ts", "offset": "10",}'), done()],
+      [text('ok'), done()],
+    ]);
+    const { agent } = makeAgent(provider, [read]);
+
+    await collect(agent.run('read'));
+
+    expect(seen).toHaveBeenCalledWith({ path: 'a.ts', offset: 10 });
+  });
+
+  it('feeds validation errors back so the model can correct itself', async () => {
+    const read = makeTool('file-read', 'read', () => 'ok', z.object({ path: z.string() }));
+    const provider = new MockProvider([
+      [call('file-read', { file: 'a.ts' }), done()],
+      [call('file-read', { path: 'a.ts' }), done()],
+      [text('fixed'), done()],
+    ]);
+    const { agent } = makeAgent(provider, [read]);
+
+    const events = await collect(agent.run('read a.ts'));
+
+    const feedback = provider.requests[1].messages.find(m => m.role === 'tool');
+    expect(feedback?.content).toContain('Invalid arguments for file-read');
+    expect(feedback?.content).toContain('path');
+    expect(events.filter(e => e.type === 'tool_end')).toHaveLength(1);
+  });
+
+  it('stops when the same tool call keeps failing', async () => {
+    const read = makeTool('file-read', 'read', () => 'ok', z.object({ path: z.string() }));
+    const provider = new MockProvider([[call('file-read', { wrong: 1 }), done()]]);
+    const { agent } = makeAgent(provider, [read]);
+
+    const events = await collect(agent.run('loop'));
+
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'loop_detected' });
+    expect(provider.requests).toHaveLength(3);
+  });
+
+  it('retries transient provider errors before any output', async () => {
+    const provider = new MockProvider([new ProviderUnavailableError('mock://'), [text('back'), done()]]);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('hi'));
+
+    expect(events.some(e => e.type === 'status')).toBe(true);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'back' }));
+  });
+
+  it('reports non-retryable errors and ends the turn', async () => {
+    const provider = new MockProvider([new Error('boom')]);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('hi'));
+
+    expect(events.find(e => e.type === 'error')).toBeTruthy();
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'error' });
+  });
+
+  it('cancels cleanly while waiting for approval and closes the open tool call', async () => {
+    const controller = new AbortController();
+    const shell = makeTool('shell-exec', 'exec');
+    const provider = new MockProvider([[call('shell-exec', { command: 'sleep 100' }), done()]]);
+    const { agent } = makeAgent(provider, [shell], () => {
+      controller.abort();
+      return { decision: 'deny' };
+    });
+
+    const events = await collect(agent.run('wait', controller.signal));
+
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'cancelled' });
+    const history = agent.getHistory();
+    expect(history.at(-1)).toMatchObject({ role: 'tool', content: 'Error: Cancelled by user' });
+  });
+
+  it('remembers "allow for session" decisions', async () => {
+    const shell = makeTool('shell-exec', 'exec');
+    const provider = new MockProvider([
+      [call('shell-exec', { command: 'npm test' }), done()],
+      [call('shell-exec', { command: 'npm test -- --watch=false' }), done()],
+      [text('done'), done()],
+    ]);
+    const { agent, approvals } = makeAgent(provider, [shell], req => ({
+      decision: 'allow_session',
+      rule: req.suggestedRule,
+    }));
+
+    await collect(agent.run('test twice'));
+
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0].suggestedRule).toBe('shell-exec(npm test*)');
+  });
+
+  it('denies writes in plan mode without asking', async () => {
+    const write = makeTool('file-write', 'write');
+    const provider = new MockProvider([[call('file-write', { path: 'x' }), done()], [text('planned'), done()]]);
+    const { agent, approvals } = makeAgent(provider, [write], undefined, {
+      permissions: new PermissionEngine({ mode: 'plan' }),
+    });
+
+    const events = await collect(agent.run('change x'));
+
+    expect(approvals).toHaveLength(0);
+    expect(events.find(e => e.type === 'tool_denied')).toMatchObject({ name: 'file-write' });
+  });
+
+  it('caps the context window at the model limit and reports usage', async () => {
+    const provider = new MockProvider([[text('hi'), done(500, 20)]], undefined, 8192);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('hi'));
+
+    expect(provider.requests[0].options?.contextWindow).toBe(8192);
+    expect(events.find(e => e.type === 'usage')).toMatchObject({ contextUsed: 520, contextWindow: 8192 });
+  });
+
+  it('separates inline <think> blocks from the answer', async () => {
+    const provider = new MockProvider([[text('<think>pondering</think>The answer.'), done()]]);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('q'));
+
+    expect(events).toContainEqual({ type: 'assistant_message', text: 'The answer.', thinking: 'pondering' });
+  });
+});

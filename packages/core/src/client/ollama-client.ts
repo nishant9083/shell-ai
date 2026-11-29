@@ -1,64 +1,20 @@
 import { Ollama, Tool as OllamaTool, Message as OllamaMessage, ToolCall } from 'ollama';
-import { ChatOllama } from '@langchain/ollama';
 
 import { ChatMessage, AIModel, AppConfig, Tool } from '../types/index.js';
 
+/**
+ * Ollama model management (list, pull, delete). Chat goes through the Provider layer
+ * (`provider/ollama.ts`).
+ */
 export class OllamaClient {
   private ollama: Ollama;
   private config: AppConfig;
-  private llm: ChatOllama;
-  /** Context length reported by the model itself, if known. */
-  private modelContextLength: number | null = null;
 
   constructor(config: AppConfig) {
     this.config = config;
     this.ollama = new Ollama({
       host: config.ollamaUrl,
     });
-    this.llm = this.buildLLM();
-  }
-
-  /**
-   * Effective context window: the configured window, capped at what the model supports.
-   */
-  getContextWindow(): number {
-    const configured = this.config.contextWindow || 16384;
-    return this.modelContextLength ? Math.min(configured, this.modelContextLength) : configured;
-  }
-
-  private buildLLM(): ChatOllama {
-    return new ChatOllama({
-      model: this.config.currentModel,
-      baseUrl: this.config.ollamaUrl,
-      temperature: this.config.temperature,
-      numCtx: this.getContextWindow(),
-      numPredict: this.config.maxTokens,
-    });
-  }
-
-  /**
-   * Read the model's native context length from Ollama (`/api/show`).
-   */
-  async getModelContextLength(modelName: string): Promise<number | null> {
-    try {
-      const info = await this.ollama.show({ model: modelName });
-      const raw = info.model_info as unknown;
-      const entries: [string, unknown][] =
-        raw instanceof Map ? Array.from(raw.entries()) : Object.entries(raw ?? {});
-      const match = entries.find(([key]) => key.endsWith('.context_length'));
-      return match && typeof match[1] === 'number' ? match[1] : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Switch the active model and rebuild the underlying LLM with its context limits.
-   */
-  async setModel(modelName: string): Promise<void> {
-    this.config = { ...this.config, currentModel: modelName };
-    this.modelContextLength = await this.getModelContextLength(modelName);
-    this.llm = this.buildLLM();
   }
 
   async listModels(): Promise<AIModel[]> {
@@ -265,12 +221,5 @@ export class OllamaClient {
     if (updates.ollamaUrl) {
       this.ollama = new Ollama({ host: updates.ollamaUrl });
     }
-    if (updates.currentModel !== undefined) {
-      this.modelContextLength = null;
-    }
-    this.llm = this.buildLLM();
-  }
-  getLLM(): ChatOllama {
-    return this.llm;
   }
 }
