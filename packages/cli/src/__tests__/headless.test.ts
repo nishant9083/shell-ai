@@ -63,6 +63,25 @@ describe('headless mode', () => {
     expect(result.exitCode).toBe(0);
   });
 
+  it('explains non-interactive denials to the user and the model', async () => {
+    const shell = makeTool('shell-exec', 'exec');
+    const provider = new MockProvider([
+      [call('shell-exec', { command: 'make deploy' }), done()],
+      [text('I could not run it.'), done()],
+    ]);
+    const { agent } = makeAgent(provider, [shell], () => ({
+      decision: 'deny',
+      reason: 'needs approval in non-interactive mode',
+      modelMessage: 'Nobody can approve this here.',
+    }));
+    const stderr = sink();
+    await runHeadless(agent as any, 'deploy', { format: 'text', stdout: sink(), stderr });
+
+    expect(stderr.value).toContain('[denied] shell-exec: needs approval in non-interactive mode');
+    const toolMessage = provider.requests[1].messages.find(m => m.role === 'tool');
+    expect(toolMessage?.content).toContain('Nobody can approve this here.');
+  });
+
   it('returns a non-zero exit code on errors', async () => {
     const { agent } = makeAgent(new MockProvider([new Error('boom')]), []);
     const result = await runHeadless(agent as any, 'x', { format: 'text', stdout: sink(), stderr: sink() });

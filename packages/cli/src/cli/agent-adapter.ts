@@ -98,8 +98,13 @@ export class AgentAdapter {
   private appendSystemPrompt?: string;
   private controller: AbortController | null = null;
   /** Decides tool approvals; denies by default (headless). The TUI replaces it. */
-  private approvalHandler: (request: ApprovalRequest) => Promise<ApprovalResponse> = async () => ({
+  private approvalHandler: (request: ApprovalRequest) => Promise<ApprovalResponse> = async (
+    request: ApprovalRequest
+  ) => ({
     decision: 'deny',
+    reason: `needs approval, which is not available in non-interactive mode (allow it with --allowed-tools "${request.suggestedRule}" or --mode)`,
+    modelMessage:
+      'This tool call needs approval, and nobody can approve it in non-interactive mode. Do not retry it. Finish what you can without it, then tell the user what you could not do and why.',
   });
   private lastUsage: UsageSnapshot | null = null;
   private resumedMessages = 0;

@@ -71,7 +71,7 @@ export async function runHeadless(
       stderr.write(`\n[tool] ${event.name}\n`);
     }
     if (event.type === 'tool_denied' && options.format === 'text') {
-      stderr.write(`[denied] ${event.name}: ${event.reason}\n`);
+      stderr.write(`\n[denied] ${event.name}: ${event.reason}\n`);
     }
     if (event.type === 'error' && options.format === 'text') {
       stderr.write(`\nError: ${event.error.toDisplayString()}\n`);

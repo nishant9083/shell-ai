@@ -700,12 +700,13 @@ export class Agent {
               type: 'tool_denied',
               id: p.call.id,
               name: p.tool.name,
-              reason: 'Denied by user',
+              reason: response.reason ?? 'Denied by user',
             };
             results.set(
               p.call.id,
               errorResult(
-                `The user denied this tool call.${feedback} Do not retry it; follow the user's guidance.`
+                response.modelMessage ??
+                  `The user denied this tool call.${feedback} Do not retry it; follow the user's guidance.`
               )
             );
             continue;

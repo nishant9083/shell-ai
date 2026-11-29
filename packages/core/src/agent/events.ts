@@ -47,4 +47,11 @@ export interface ApprovalRequest {
 export type ApprovalResponse =
   | { decision: 'allow_once' }
   | { decision: 'allow_session'; rule?: string }
-  | { decision: 'deny'; feedback?: string };
+  | {
+      decision: 'deny';
+      feedback?: string;
+      /** Why it was denied when no person decided (e.g. non-interactive mode). */
+      reason?: string;
+      /** What the model is told instead of the default "the user denied this". */
+      modelMessage?: string;
+    };
