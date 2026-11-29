@@ -109,21 +109,21 @@ Read-only tools run freely. Tools that change files or run commands ask for appr
 
 | Tool | What it does | Approval |
 | --- | --- | --- |
-|  | Read a file with line numbers; supports line ranges. | No |
-|  | Create or replace a file. | Yes, except in the session scratch folder |
-|  | Replace exact text in a file (must match uniquely). | Yes |
-|  | Several exact replacements in one file, all or nothing. | Yes |
-|  | Directory tree, skipping .gitignore-d files. | No |
-|  | Find files by name pattern. | No |
-|  | Regex search in files (ripgrep when installed). | No |
-|  | Run a command in any detected shell (PowerShell, cmd, bash, zsh…), optionally in the background. | Yes |
-|  /  | Read or stop a background command. | No |
-|  | The agent's checklist for multi-step tasks. | No |
-|  | Fetch a URL as Markdown. | Yes (can be allowed per site) |
-|  /  | Search the web or Wikipedia. | Yes |
-|  /  /  /  | Durable facts across sessions. | No |
+| `read_file` | Read a file with line numbers; supports line ranges. | No |
+| `write_file` | Create or replace a file. | Yes, except in the session scratch folder |
+| `edit_file` | Replace exact text in a file (must match uniquely). | Yes |
+| `multi_edit` | Several exact replacements in one file, all or nothing. | Yes |
+| `list_dir` | Directory tree, skipping .gitignore-d files. | No |
+| `glob` | Find files by name pattern. | No |
+| `grep` | Regex search in files (ripgrep when installed). | No |
+| `shell` | Run a command in any detected shell (PowerShell, cmd, bash, zsh…), optionally in the background. | Yes |
+| `shell_output` / `shell_kill` | Read or stop a background command. | No |
+| `todo_write` | The agent's checklist for multi-step tasks. | No |
+| `web_fetch` | Fetch a URL as Markdown. | Yes (can be allowed per site) |
+| `web_search` / `wikipedia_search` | Search the web or Wikipedia. | Yes |
+| `memory_add` / `memory_search` / `memory_list` / `memory_delete` | Durable facts across sessions. | No |
 
-Edits are refused if the agent has not read the file, or the file changed since it was read. Every file change is checkpointed, so  reverts the last turn. Each session also gets a scratch folder (exported to commands as ), and commands run with non-interactive settings (, , , …).
+Edits are refused if the agent has not read the file, or the file changed since it was read. Every file change is checkpointed, so `/undo` reverts the last turn. Each session also gets a scratch folder (exported to commands as `SHELL_AI_TMPDIR`), and commands run with non-interactive settings (`CI=1`, `GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, …).
 
 ## Model Context Protocol (MCP) Integration
 
