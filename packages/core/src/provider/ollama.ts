@@ -26,6 +26,9 @@ function toOllamaMessage(message: ProviderMessage): OllamaMessage {
       return {
         role: 'assistant',
         content: message.content,
+        // Reasoning models' chat templates expect the earlier thinking back on tool-call
+        // turns; without it some (e.g. Qwen) put the final answer in the thinking field.
+        thinking: message.thinking,
         tool_calls: message.toolCalls?.map(call => ({
           function: {
             name: call.name,

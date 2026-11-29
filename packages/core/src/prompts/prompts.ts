@@ -7,9 +7,29 @@ import process from 'node:process';
 export const SHELL_AI_CONFIG_DIR = path.join(os.homedir(), '.shell-ai');
 
 /**
- * Get the core system prompt for the Shell AI assistant
- * @param userMemory Optional string containing user-specific memory context
- * @returns The formatted system prompt
+ * System prompt override from a file, enabled with SHELL_AI_SYSTEM_MD
+ * (`1`/`true` for ~/.shell-ai/system.md, or a path). Returns undefined when not enabled.
+ */
+export function loadSystemPromptOverride(): string | undefined {
+  const value = process.env.SHELL_AI_SYSTEM_MD;
+  if (!value || ['0', 'false'].includes(value.toLowerCase())) return undefined;
+  let file = path.join(SHELL_AI_CONFIG_DIR, 'system.md');
+  if (!['1', 'true'].includes(value.toLowerCase())) {
+    file =
+      value === '~'
+        ? os.homedir()
+        : value.startsWith('~/')
+          ? path.join(os.homedir(), value.slice(2))
+          : value;
+  }
+  file = path.resolve(file);
+  if (!fs.existsSync(file)) throw new Error(`Missing system prompt file '${file}'`);
+  return fs.readFileSync(file, 'utf8');
+}
+
+/**
+ * The v1 system prompt.
+ * @deprecated Use buildSystemPrompt() from prompts/builder.
  */
 export function getCoreSystemPrompt(userMemory?: string): string {
   // Allow system prompt override from file

@@ -54,6 +54,48 @@ export class AutocompleteManager {
       type: 'command',
       icon: '🔨',
     },
+    {
+      value: 'context',
+      description: 'Show what is using the context window',
+      type: 'command',
+      icon: figures.info,
+    },
+    {
+      value: 'compact',
+      description: 'Summarize older turns to free up context. Usage: /compact [focus]',
+      type: 'command',
+      icon: figures.arrowDown,
+    },
+    {
+      value: 'memory',
+      description: 'List saved memories. Also: add <fact> | user <fact> | forget <id>',
+      type: 'command',
+      icon: figures.star,
+    },
+    {
+      value: 'init',
+      description: 'Have the agent write an AGENTS.md for this project',
+      type: 'command',
+      icon: figures.play,
+    },
+    {
+      value: 'sessions',
+      description: 'List saved sessions for this project',
+      type: 'command',
+      icon: figures.hamburger,
+    },
+    {
+      value: 'resume',
+      description: 'Continue a saved session. Usage: /resume <id>',
+      type: 'command',
+      icon: figures.arrowLeft,
+    },
+    {
+      value: 'prompt',
+      description: 'Show the current system prompt',
+      type: 'command',
+      icon: figures.info,
+    },
     // {
     //   value: 'history',
     //   description: 'Show conversation history',

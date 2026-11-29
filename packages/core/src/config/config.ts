@@ -7,7 +7,6 @@ import lodash from 'lodash';
 
 import { AppConfig } from '../types/index.js';
 import { createProvider } from '../provider/factory.js';
-import { getCoreSystemPrompt } from '../prompts/prompts.js';
 import { logger } from '../utils/logger.js';
 
 const { isEqual } = lodash;
@@ -22,7 +21,8 @@ function buildDefaults(): AppConfig {
     maxTokens: 4096,
     contextWindow: 16384,
     temperature: 0.7,
-    systemPrompt: getCoreSystemPrompt(),
+    // Empty means: use the built-in prompt (prompts/builder.ts). Non-empty replaces its identity section.
+    systemPrompt: '',
     workingDirectory: process.cwd(),
     enabledTools: [
       'file-read',

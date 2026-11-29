@@ -7,7 +7,6 @@ export * from './memory-tools.js';
 export * from './tool-registry.js';
 
 // Tool initialization function
-import { MemoryManager } from '../memory/memory-manager.js';
 
 import { toolRegistry } from './tool-registry.js';
 import { FileReadTool, FileWriteTool, FileEditTool, FileSearchTool } from './file-tools.js';
@@ -38,8 +37,8 @@ export function initializeTools(): void {
   toolRegistry.register(WikipediaSearchTool);
 
   // Register memory tools
-  const memoryManager = new MemoryManager();
-  const memoryTool = new MemoryTool(memoryManager);
+  // Backed by the fact store, created lazily on first use.
+  const memoryTool = new MemoryTool();
   toolRegistry.register(memoryTool.MemoryAddTool);
   toolRegistry.register(memoryTool.MemoryRetrieveTool);
   toolRegistry.register(memoryTool.MemoryListTool);

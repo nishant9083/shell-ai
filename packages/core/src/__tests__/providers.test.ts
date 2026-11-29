@@ -57,6 +57,38 @@ describe('OpenAICompatProvider', () => {
   });
 });
 
+describe('OllamaProvider request', () => {
+  it('sends earlier thinking back on assistant tool-call messages', async () => {
+    const { OllamaProvider } = await import('../provider/ollama.js');
+    const provider = new OllamaProvider({ baseUrl: 'http://localhost:1' });
+    let sent: any;
+    (provider as any).client = {
+      chat: async (req: any) => {
+        sent = req;
+        return Object.assign((async function* () {})(), { abort() {} });
+      },
+    };
+    const iter = provider.chat({
+      model: 'm',
+      think: false,
+      messages: [
+        { role: 'user', content: 'q' },
+        {
+          role: 'assistant',
+          content: '',
+          thinking: 'I should read the file',
+          toolCalls: [{ id: 'a', name: 'file-read', arguments: { path: 'x' } }],
+        },
+        { role: 'tool', toolCallId: 'a', toolName: 'file-read', content: 'body' },
+      ],
+    });
+    for await (const _ of iter) void _;
+    expect(sent.messages[1]).toMatchObject({ role: 'assistant', thinking: 'I should read the file' });
+    expect(sent.messages[2]).toMatchObject({ role: 'tool', tool_name: 'file-read' });
+    expect(sent.think).toBe(false);
+  });
+});
+
 describe('mapOllamaError', () => {
   it('recognizes missing models and unreachable servers', () => {
     expect(mapOllamaError({ status_code: 404, message: 'model not found' }, 'u', 'qwen')).toBeInstanceOf(

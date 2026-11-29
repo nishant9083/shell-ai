@@ -238,6 +238,28 @@ describe('Agent loop', () => {
     expect(events.find(e => e.type === 'usage')).toMatchObject({ contextUsed: 520, contextWindow: 8192 });
   });
 
+  it('asks again without thinking when a reasoning model gives no answer after tools', async () => {
+    const read = makeTool('file-read', 'read', () => 'pineapple');
+    const provider = new MockProvider(
+      [
+        [call('file-read', { path: 'a' }), done()],
+        [{ type: 'thinking', text: 'The answer is pineapple.' }, done()],
+        [text('The secret word is pineapple.'), done()],
+      ],
+      { tools: true, vision: false, thinking: true }
+    );
+    const { agent } = makeAgent(provider, [read], undefined, { think: true });
+
+    const events = await collect(agent.run('secret?'));
+
+    expect(provider.requests.map(r => r.think)).toEqual([true, true, false]);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'assistant_message', text: 'The secret word is pineapple.' })
+    );
+    // The empty attempt is not kept in history.
+    expect(agent.getHistory().filter(m => m.role === 'assistant')).toHaveLength(2);
+  });
+
   it('separates inline <think> blocks from the answer', async () => {
     const provider = new MockProvider([[text('<think>pondering</think>The answer.'), done()]]);
     const { agent } = makeAgent(provider, []);

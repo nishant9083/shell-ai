@@ -1,6 +1,14 @@
 import { randomUUID } from 'crypto';
 
 import { TokenEstimator, trimToBudget } from '../context/budget.js';
+import {
+  extractSnapshot,
+  pruneToolOutputs,
+  recentTurnsStart,
+  renderTranscript,
+  summaryMessages,
+} from '../context/compaction.js';
+import { getCompressionPrompt } from '../prompts/prompts.js';
 import { ShellAIError, UserAbortError, isAbortError, toShellAIError } from '../errors/index.js';
 import { PermissionEngine } from '../permissions/engine.js';
 import {
@@ -41,6 +49,20 @@ export interface AgentOptions {
   think?: boolean;
   requestApproval: (request: ApprovalRequest) => Promise<ApprovalResponse>;
   cwd?: () => string;
+  /** Transform the user's input before it is sent (e.g. attach retrieved memories). */
+  prepareUserMessage?: (input: string) => string;
+  /** Compact automatically when the conversation nears the context limit (default true). */
+  autoCompact?: boolean;
+  /** Fraction of the history budget that triggers compaction (default 0.8). */
+  compactThreshold?: number;
+  /** Turns kept verbatim when summarizing (default 2). */
+  keepRecentTurns?: number;
+  /** Model used to write summaries (default: the main model). */
+  compactionModel?: string;
+  /** Called with the messages of each finished turn (for session persistence). */
+  onTurnComplete?: (messages: ProviderMessage[]) => void;
+  /** Called when the history is replaced, e.g. by compaction or loadHistory. */
+  onHistoryReplaced?: (history: ProviderMessage[]) => void;
 }
 
 interface ModelResult {
@@ -160,6 +182,122 @@ export class Agent {
     return [...this.history];
   }
 
+  /** Replace the history, e.g. when resuming a saved session. */
+  loadHistory(messages: ProviderMessage[]): void {
+    this.history = [...messages];
+  }
+
+  /** Estimated tokens of the current history. */
+  estimateHistoryTokens(): number {
+    return this.estimator.estimateMessages(this.history);
+  }
+
+  /**
+   * Summarize older turns into a state snapshot, keeping the most recent turns verbatim.
+   * Used automatically near the context limit, and by /compact.
+   */
+  async *compact(
+    signal: AbortSignal = new AbortController().signal,
+    focus?: string
+  ): AsyncGenerator<AgentEvent, boolean> {
+    const keep = this.options.keepRecentTurns ?? 2;
+    const split = recentTurnsStart(this.history, keep);
+    const older = this.history.slice(0, split);
+    if (older.length === 0) return false;
+
+    const beforeTokens = this.estimator.estimateMessages(this.history);
+    yield { type: 'status', message: 'Summarizing earlier conversation to free up context…' };
+    const request: ChatRequest = {
+      model: this.options.compactionModel ?? this.options.model,
+      messages: [
+        { role: 'system', content: getCompressionPrompt() },
+        {
+          role: 'user',
+          content: `Summarize the conversation below into a <state_snapshot>.${focus ? ` Pay special attention to: ${focus}.` : ''}\n\n<conversation>\n${renderTranscript(older)}\n</conversation>`,
+        },
+      ],
+      options: {
+        temperature: 0.2,
+        contextWindow: this.getContextWindow(),
+        maxTokens: Math.min(2048, this.options.maxTokens),
+      },
+      signal,
+    };
+
+    let text = '';
+    for await (const chunk of this.options.provider.chat(request)) {
+      if (chunk.type === 'text') text += chunk.text;
+    }
+    const snapshot = extractSnapshot(text);
+    if (!snapshot) throw new ShellAIError('PROVIDER_ERROR', 'The model returned an empty summary');
+
+    const compacted = [...summaryMessages(snapshot), ...this.history.slice(split)];
+    const afterTokens = this.estimator.estimateMessages(compacted);
+    if (afterTokens >= beforeTokens) {
+      // Short conversations can produce a summary longer than the original; keep it.
+      logger.info('Skipped compaction: summary was not smaller', 'agent', {
+        beforeTokens,
+        afterTokens,
+      });
+      return false;
+    }
+    this.history = compacted;
+    this.options.onHistoryReplaced?.(this.getHistory());
+    logger.info('Compacted conversation', 'agent', {
+      beforeTokens,
+      afterTokens,
+      method: 'summary',
+    });
+    yield { type: 'compaction', method: 'summary', beforeTokens, afterTokens };
+    return true;
+  }
+
+  /**
+   * Keep the conversation under the compaction threshold: first prune old tool outputs
+   * (free), then summarize older turns (one model call).
+   */
+  private async *autoCompact(
+    turn: ProviderMessage[],
+    budget: number,
+    signal: AbortSignal
+  ): AsyncGenerator<AgentEvent, ProviderMessage[]> {
+    if (this.options.autoCompact === false) return turn;
+    const limit = budget * (this.options.compactThreshold ?? 0.8);
+    const total = () => this.estimator.estimateMessages([...this.history, ...turn]);
+    const beforeTokens = total();
+    if (beforeTokens <= limit) return turn;
+
+    // Stage 1: prune large tool outputs from older turns, then from earlier steps of this turn.
+    const keep = this.options.keepRecentTurns ?? 2;
+    const prunedHistory = pruneToolOutputs(this.history, recentTurnsStart(this.history, keep - 1));
+    let prunedCount = prunedHistory.pruned;
+    if (prunedHistory.pruned > 0) {
+      this.history = prunedHistory.messages;
+      this.options.onHistoryReplaced?.(this.getHistory());
+    }
+    if (total() > limit) {
+      const toolIndices = turn.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
+      const keepFrom = toolIndices.length > 4 ? toolIndices[toolIndices.length - 4] : 0;
+      const prunedTurn = pruneToolOutputs(turn, keepFrom);
+      prunedCount += prunedTurn.pruned;
+      turn = prunedTurn.messages;
+    }
+    if (prunedCount > 0) {
+      yield { type: 'compaction', method: 'prune', beforeTokens, afterTokens: total() };
+    }
+
+    // Stage 2: summarize older turns.
+    if (total() > limit) {
+      try {
+        yield* this.compact(signal);
+      } catch (error) {
+        if (isAbortError(error) || signal.aborted) throw error;
+        logger.warn('Compaction failed; falling back to trimming', 'agent', error);
+      }
+    }
+    return turn;
+  }
+
   isRunning(): boolean {
     return this.running;
   }
@@ -191,8 +329,11 @@ export class Agent {
     if (this.running) throw new ShellAIError('PROVIDER_ERROR', 'The agent is already running');
     this.running = true;
     const turnId = randomUUID().slice(0, 8);
-    const turn: ProviderMessage[] = [{ role: 'user', content: input }];
+    const content = this.options.prepareUserMessage?.(input) ?? input;
+    let turn: ProviderMessage[] = [{ role: 'user', content }];
     const failures = new Map<string, number>();
+    let emptyAnswerRetried = false;
+    let disableThinking = false;
     let reason: TurnEndReason = 'complete';
 
     yield { type: 'turn_start', turnId, model: this.options.model };
@@ -222,6 +363,7 @@ export class Agent {
           this.estimator.estimateText(system) +
           (useNativeTools ? this.estimator.estimateTools(toolSpecs) : 0);
         const budget = Math.max(1024, contextWindow - fixed - outputReserve);
+        turn = yield* this.autoCompact(turn, budget, signal);
         const conversation = trimToBudget([...this.history, ...turn], budget, this.estimator);
         const messages: ProviderMessage[] = [{ role: 'system', content: system }, ...conversation];
 
@@ -229,7 +371,8 @@ export class Agent {
           model: this.options.model,
           messages,
           tools: useNativeTools ? toolSpecs : undefined,
-          think: this.options.think && info.capabilities.thinking ? true : undefined,
+          // Explicit false matters: Ollama treats undefined as the model default (often thinking on).
+          think: info.capabilities.thinking ? !!this.options.think && !disableThinking : undefined,
           options: {
             temperature: this.options.temperature,
             contextWindow,
@@ -255,6 +398,16 @@ export class Agent {
               count: toolCalls.length,
             });
           }
+        }
+
+        // Some reasoning models finish after tool results with thinking but no answer.
+        // Ask once more with thinking off rather than ending the turn silently.
+        if (!text && toolCalls.length === 0 && step > 0 && !emptyAnswerRetried) {
+          emptyAnswerRetried = true;
+          disableThinking = true;
+          logger.warn('Model returned no answer; retrying without thinking', 'agent', { turnId });
+          yield { type: 'status', message: 'The model gave no answer; asking again…' };
+          continue;
         }
 
         turn.push({
@@ -315,13 +468,19 @@ export class Agent {
         yield { type: 'error', error: shellError };
       }
     } finally {
+      const finished = closeOpenToolCalls(turn);
       // Bound memory use; each request trims further to fit the context window.
       this.history = trimToBudget(
-        [...this.history, ...closeOpenToolCalls(turn)],
+        [...this.history, ...finished],
         this.getContextWindow() * 3,
         this.estimator
       );
       this.running = false;
+      try {
+        this.options.onTurnComplete?.(finished);
+      } catch (error) {
+        logger.error('onTurnComplete failed', 'agent', error);
+      }
     }
 
     yield { type: 'done', reason };

@@ -16,6 +16,13 @@ export type AgentEvent =
   | { type: 'tool_end'; id: string; name: string; result: ToolResult; durationMs: number }
   | { type: 'tool_denied'; id: string; name: string; reason: string }
   | { type: 'usage'; usage: Usage; contextUsed: number; contextWindow: number }
+  /** The conversation was shrunk to fit the context window. */
+  | {
+      type: 'compaction';
+      method: 'prune' | 'summary';
+      beforeTokens: number;
+      afterTokens: number;
+    }
   /** Transient notice, e.g. a retry. */
   | { type: 'status'; message: string }
   | { type: 'error'; error: ShellAIError }

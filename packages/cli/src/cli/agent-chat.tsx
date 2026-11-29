@@ -3,12 +3,12 @@ import { stdout } from 'process';
 import React from 'react';
 import { render } from 'ink';
 import {
-  OllamaClient,
-  MemoryManager,
   ConfigManager,
   toolRegistry,
   AgentCallbacks,
   MCPManager,
+  appendProjectInstruction,
+  discoverInstructions,
   logger,
 } from '@shell-ai/core';
 
@@ -18,27 +18,48 @@ import { ChatApp } from '../ui/App.js';
 import { AgentAdapter } from './agent-adapter.js';
 import { AutocompleteManager, AutocompleteOption } from './autocomplete.js';
 
+/** Prompt sent by /init to generate the project's AGENTS.md. */
+export const INIT_PROMPT = `Analyze this project and create an AGENTS.md file at the project root to guide AI coding agents working in it.
+
+Investigate first: read the README, the package/build manifests, CI configuration, lint and formatter configs, and skim the main source and test directories.
+
+Then write AGENTS.md (under 80 lines) covering:
+- What the project is, in one or two sentences
+- How to install dependencies, build, run, lint and test (exact commands)
+- Code layout: the key directories and what lives where
+- Conventions an agent must follow (style, naming, patterns, libraries to use or avoid)
+- Gotchas: anything surprising that would trip up a newcomer
+
+Only include facts you verified in the code. If an AGENTS.md already exists, improve it rather than replacing useful content.`;
+
 export class InteractiveChat {
-  private client: OllamaClient;
-  private memory: MemoryManager;
   private configManager: ConfigManager;
   private mcpManager: MCPManager;
   private agentProcessor: AgentAdapter;
   private autocompleteManager: AutocompleteManager;
   private messages: ChatMessage[] = [];
-  private systemPrompt?: string;
 
   constructor(props: AgentChatProps) {
-    this.client = props.client;
-    this.memory = props.memory;
     this.configManager = props.configManager;
     this.mcpManager = props.mcpManager;
-    this.systemPrompt = props.systemPrompt;
-    this.agentProcessor = new AgentAdapter({ configManager: this.configManager });
+    this.agentProcessor = new AgentAdapter({
+      configManager: this.configManager,
+      resume: props.resume,
+      appendSystemPrompt: props.appendSystemPrompt,
+    });
     this.autocompleteManager = new AutocompleteManager();
   }
 
   async start(): Promise<void> {
+    const resumed = this.agentProcessor.getResumedMessageCount();
+    if (resumed > 0) {
+      this.messages.push({
+        role: 'system',
+        content: `↩️ Resumed session ${this.agentProcessor.getSessionId()} (${resumed} messages). The agent remembers the earlier conversation.`,
+        timestamp: new Date(),
+        display: true,
+      });
+    }
     render(
       <ChatApp
         configManager={this.configManager}
@@ -102,8 +123,25 @@ export class InteractiveChat {
     updateStaticKey: () => void,
     exit: () => void
   ): Promise<void> => {
-    // Handle slash commands
-    if (input.startsWith('/')) {
+    // "# note" appends a line to the project's AGENTS.md (always in the prompt)
+    if (input.startsWith('#') && input.slice(1).trim()) {
+      const note = input.slice(1).trim();
+      let content: string;
+      try {
+        const file = appendProjectInstruction(note);
+        content = `📝 Added to ${file}:\n- ${note}`;
+      } catch (error) {
+        content = `❌ Could not update AGENTS.md: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      this.messages.push({ role: 'system', content, timestamp: new Date(), display: true });
+      setMessages([...this.messages]);
+      return;
+    }
+
+    // /init runs the agent with a prompt that writes AGENTS.md
+    if (input.trim() === '/init') {
+      input = INIT_PROMPT;
+    } else if (input.startsWith('/')) {
       await this.handleSlashCommand(input, setMessages, updateStaticKey, exit);
       return;
     }
@@ -279,12 +317,114 @@ ${content}
         }
         break;
 
+      case 'compact': {
+        const focus = args.join(' ').trim() || undefined;
+        try {
+          responseMessage.content = `🗜️ ${await this.agentProcessor.compact(focus)}`;
+        } catch (error) {
+          responseMessage.content = `❌ Compaction failed: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        break;
+      }
+
+      case 'memory':
+        responseMessage.content = this.handleMemoryCommand(args);
+        break;
+
+      case 'sessions': {
+        const sessions = this.agentProcessor.listSessions().slice(0, 15);
+        const current = this.agentProcessor.getSessionId();
+        responseMessage.content =
+          sessions.length === 0
+            ? '🗂️ No saved sessions for this project yet.'
+            : `🗂️ Recent sessions (resume with /resume <id>):\n\n${sessions
+                .map(
+                  s =>
+                    `${s.id === current ? '▶' : '•'} ${s.id}  ${s.updatedAt.slice(0, 16).replace('T', ' ')}  ${s.messageCount} msgs  ${s.title}`
+                )
+                .join('\n')}`;
+        break;
+      }
+
+      case 'resume': {
+        if (!args[0]) {
+          responseMessage.content = 'Usage: /resume <session id>  (see /sessions)';
+          break;
+        }
+        const meta = this.agentProcessor.resumeSession(args[0]);
+        responseMessage.content = meta
+          ? `↩️ Resumed session ${meta.id}: "${meta.title}" (${meta.messageCount} messages)`
+          : `❌ No session matching "${args[0]}". See /sessions.`;
+        break;
+      }
+
+      case 'context': {
+        const agent = this.agentProcessor.getAgent();
+        const prompt = await this.agentProcessor.getSystemPrompt();
+        const window = agent.getContextWindow();
+        const systemTokens = Math.ceil(prompt.length / 4);
+        const historyTokens = agent.estimateHistoryTokens();
+        const instructions = discoverInstructions();
+        const pct = (n: number) => `${Math.round((n / window) * 100)}%`;
+        responseMessage.content = `📏 Context window: ${window} tokens (prompt profile: ${this.agentProcessor.getProfile()})
+
+  System prompt     ~${systemTokens} tokens (${pct(systemTokens)})
+  Conversation      ~${historyTokens} tokens (${pct(historyTokens)}), ${agent.getHistory().length} messages
+  Saved memories    ${this.agentProcessor.getFacts().list().length} (relevant ones are attached to each message)
+  Instruction files ${instructions.length ? instructions.map(f => f.path).join(', ') : 'none (create one with /init or # note)'}
+
+Older turns are summarized automatically near the limit; run /compact to do it now.`;
+        break;
+      }
+
+      case 'prompt':
+        responseMessage.content = `\`\`\`\n${await this.agentProcessor.getSystemPrompt()}\n\`\`\``;
+        break;
+
       default:
         responseMessage.content = `❓ Unknown command: /${command}. Type /help for available commands.`;
     }
 
     this.messages.push(responseMessage);
     setMessages([...this.messages]);
+  };
+
+  private handleMemoryCommand = (args: string[]): string => {
+    const facts = this.agentProcessor.getFacts();
+    const [sub, ...rest] = args;
+    const text = rest.join(' ').trim();
+    switch (sub?.toLowerCase()) {
+      case undefined:
+      case '':
+      case 'list': {
+        const all = facts.list();
+        if (all.length === 0) {
+          return '🧠 No saved memories yet. Add one with /memory add <fact>, or ask the agent to remember something.';
+        }
+        return `🧠 Saved memories (${all.length}):\n\n${all
+          .map(f => `• ${f.id}  [${f.scope}/${f.category}]  ${f.content}`)
+          .join('\n')}\n\nRemove one with /memory forget <id>.`;
+      }
+      case 'add':
+      case 'user': {
+        if (!text) return `Usage: /memory ${sub} <fact>`;
+        const result = facts.add({
+          content: text,
+          scope: sub === 'user' ? 'user' : 'project',
+          source: 'user',
+        });
+        if (!result.ok) return `❌ ${result.error}`;
+        return `🧠 ${result.duplicate ? 'Updated' : 'Saved'} (${result.fact.scope}): ${result.fact.content}`;
+      }
+      case 'forget':
+      case 'delete': {
+        if (!rest[0]) return 'Usage: /memory forget <id>';
+        const removed = facts.remove(rest[0]);
+        return removed ? `🗑️ Forgot: ${removed.content}` : `❌ No memory with id ${rest[0]}`;
+      }
+      default:
+        return 'Usage: /memory [list] | /memory add <fact> | /memory user <fact> | /memory forget <id>';
+    }
   };
 
   private getHelpText = (): string => {
@@ -298,6 +438,19 @@ BASIC COMMANDS:
   /info          - Show agent status and capabilities
   /mcp           - Show MCP server status
   Ctrl+L         - Toggle the log viewer
+
+CONTEXT & MEMORY:
+  /context           - Show what is using the context window
+  /compact [focus]   - Summarize older turns now to free up context
+  /memory            - List saved memories (add | user | forget <id>)
+  # <note>           - Add a note to this project's AGENTS.md
+  /init              - Have the agent write an AGENTS.md for this project
+  /prompt            - Show the current system prompt
+
+SESSIONS:
+  /sessions          - List saved sessions for this project
+  /resume <id>       - Continue a saved session
+  shell-ai --continue / --resume <id> from the command line
 
 AUTOCOMPLETE FEATURES:
   / + commands   - Type / to see available commands with descriptions
@@ -326,7 +479,7 @@ You can also reference specific files using @filename or @path/to/file.`;
   private getStatusInfo = async (): Promise<string> => {
     const config = this.configManager.getConfig();
     const tools = toolRegistry.list();
-    const memoryStats = this.memory.getMemoryStats();
+    const memoryStats = { total: this.agentProcessor.getFacts().list().length };
     const agent = this.agentProcessor.getAgent();
     const usage = this.agentProcessor.getLastUsage();
     const contextLine = usage
@@ -339,7 +492,7 @@ You can also reference specific files using @filename or @path/to/file.`;
 🔗 SERVER: ${config.ollamaUrl} (${config.provider ?? 'ollama'})
 📏 CONTEXT: ${contextLine}
 🛡️ PERMISSIONS: ${agent.permissions.getMode()} mode
-🧠 MEMORY: ${memoryStats.total} conversations stored
+🧠 MEMORY: ${memoryStats.total} saved facts · session ${this.agentProcessor.getSessionId()}
 🔧 TOOLS: ${tools.length} available (${config.enabledTools.length} enabled)
 📝 LOG FILE: ${logger.getLogFilePath() ?? 'disabled'}
 

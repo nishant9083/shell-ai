@@ -1,14 +1,12 @@
-import { OllamaClient, MemoryManager, ConfigManager, MCPManager } from '@shell-ai/core';
+import { ConfigManager, MCPManager } from '@shell-ai/core';
 
 export interface AgentChatProps {
-  client: OllamaClient;
-  memory: MemoryManager;
   configManager: ConfigManager;
   mcpManager: MCPManager;
-  model?: string;
-  systemPrompt?: string;
-  temperature?: number;
-  maxTokens?: number;
+  /** Session id (or prefix) to resume, or `latest`. */
+  resume?: string;
+  /** Extra text appended to the system prompt. */
+  appendSystemPrompt?: string;
 }
 
 export interface ChatMessage {
@@ -21,7 +19,6 @@ export interface ChatMessage {
     parameters?: Record<string, unknown>;
     result?: any;
   };
-  // agentActions?: AgentAction[];
   display: boolean;
 }
 

@@ -1,15 +1,7 @@
 import { randomUUID } from 'crypto';
 
 import { Command } from 'commander';
-import {
-  ConfigManager,
-  OllamaClient,
-  MemoryManager,
-  MCPManager,
-  PERMISSION_MODES,
-  logger,
-  toolRegistry,
-} from '@shell-ai/core';
+import { ConfigManager, MCPManager, PERMISSION_MODES, logger, toolRegistry } from '@shell-ai/core';
 
 import { InteractiveChat } from './agent-chat.js';
 import { AgentAdapter } from './agent-adapter.js';
@@ -35,6 +27,9 @@ export async function main(): Promise<void> {
       .option('-t, --temperature <temp>', 'Set temperature (0-2)', parseFloat)
       .option('--max-tokens <tokens>', 'Set max tokens', parseInt)
       .option('--mode <mode>', `Permission mode: ${PERMISSION_MODES.join(', ')}`)
+      .option('-c, --continue', 'Continue the most recent session in this project')
+      .option('-r, --resume <id>', 'Resume a saved session by id (see /sessions)')
+      .option('--append-system-prompt <text>', 'Append text to the system prompt for this session')
       .option('-p, --print <prompt>', 'Run one prompt non-interactively and print the result')
       .option(
         '--output-format <format>',
@@ -89,6 +84,8 @@ export async function main(): Promise<void> {
         return;
       }
       const config = configManager.getConfig();
+      const resume: string | undefined =
+        options.resume ?? (options.continue ? 'latest' : undefined);
       const logFile = logger.enableFileLogging();
       logger.setContext({ sessionId: randomUUID().slice(0, 8) });
       logger.info('Session started', 'cli', {
@@ -102,7 +99,12 @@ export async function main(): Promise<void> {
         await mcpManager.initialize();
         toolRegistry.registerMultiple(mcpManager.getTools());
         // Nobody can answer approval prompts here, so the adapter denies them.
-        const adapter = new AgentAdapter({ configManager });
+        const adapter = new AgentAdapter({
+          configManager,
+          resume,
+          appendSystemPrompt: options.appendSystemPrompt,
+        });
+        await adapter.getSystemPrompt(); // build the prompt before running the agent directly
         const controller = new AbortController();
         process.removeAllListeners('SIGINT');
         process.once('SIGINT', () => controller.abort());
@@ -117,26 +119,16 @@ export async function main(): Promise<void> {
         return;
       }
 
-      const client = new OllamaClient(config);
-      const memory = new MemoryManager(
-        config.memory.maxMessages,
-        config.memory.persistToFile,
-        config.memory.filePath
-      );
       const mcpManager = new MCPManager();
       await mcpManager.initialize();
       const mcpTools = mcpManager.getTools();
       toolRegistry.registerMultiple(mcpTools);
 
       const chat = new InteractiveChat({
-        client,
-        memory,
         configManager,
         mcpManager,
-        model: options.model,
-        systemPrompt: options.system || config.systemPrompt,
-        temperature: options.temperature,
-        maxTokens: options.maxTokens,
+        resume,
+        appendSystemPrompt: options.appendSystemPrompt,
       });
 
       if (process.stdout.isTTY) {
