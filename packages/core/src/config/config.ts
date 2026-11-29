@@ -27,6 +27,8 @@ export const DEFAULT_TOOLS = [
   'shell_output',
   'shell_kill',
   'todo_write',
+  'task',
+  'skill',
   'web_fetch',
   'web_search',
   'wikipedia_search',
@@ -63,7 +65,7 @@ export function migrateToolNames(names: string[]): string[] {
   const migrated = new Set<string>();
   for (const name of names) (V1_TOOL_NAMES[name] ?? [name]).forEach(n => migrated.add(n));
   // Tools that had no v1 equivalent are new capabilities; enable them too.
-  ['todo_write', 'web_fetch'].forEach(n => migrated.add(n));
+  ['todo_write', 'task', 'skill', 'web_fetch'].forEach(n => migrated.add(n));
   return DEFAULT_TOOLS.filter(n => migrated.has(n)).concat(
     [...migrated].filter(n => !DEFAULT_TOOLS.includes(n))
   );

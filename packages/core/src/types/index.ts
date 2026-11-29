@@ -93,6 +93,15 @@ export interface AppConfig {
   };
   /** Ask reasoning models to think before answering (default true). */
   think?: boolean;
+  /** Optional smaller model for summaries and subagents (defaults to currentModel). */
+  models?: { fast?: string };
+  /** User hooks (see extensions/hooks.ts). */
+  hooks?: Partial<
+    Record<
+      'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop',
+      { matcher?: string; command: string; timeout?: number }[]
+    >
+  >;
   /** Terminal UI color theme: dark, light, high-contrast or mono. */
   theme?: string;
   currentModel: string;

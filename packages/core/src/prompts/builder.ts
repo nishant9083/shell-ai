@@ -123,6 +123,16 @@ function toolRules(tools: AgentTool[], env: EnvironmentInfo, profile: PromptProf
       '- Before a command that changes the system (installs, deletes, git operations), say what it does.'
     );
   }
+  if (has('task')) {
+    rules.push(
+      '- Delegate broad searches or self-contained subtasks to `task` (a subagent with its own context) so your context stays small. Give it complete instructions; it cannot see this conversation.'
+    );
+  }
+  if (has('skill')) {
+    rules.push(
+      '- When a task matches one of the listed skills, load it with `skill` first and follow its instructions.'
+    );
+  }
   if (has('todo_write')) {
     rules.push(
       '- For tasks with three or more steps, keep a checklist with `todo_write`: one item in_progress at a time, marked completed as soon as it is done.'
@@ -158,7 +168,7 @@ function toolRules(tools: AgentTool[], env: EnvironmentInfo, profile: PromptProf
 const INJECTED_ENV_NOTE =
   'CI=1, TERM=dumb, NO_COLOR=1, PAGER=cat, GIT_PAGER=cat, GIT_TERMINAL_PROMPT=0, GIT_EDITOR=true, PYTHONUNBUFFERED=1, npm_config_yes=true';
 
-function environmentSection(env: EnvironmentInfo): string {
+export function environmentSection(env: EnvironmentInfo): string {
   const lines = [`Working directory: ${env.cwd}`, `Platform: ${env.osName}`, `Date: ${env.date}`];
   if (env.gitRoot) {
     lines.push(
@@ -214,7 +224,7 @@ function modeSection(mode: PermissionMode): string | undefined {
   }
 }
 
-function instructionsSection(files: InstructionFile[]): string | undefined {
+export function instructionsSection(files: InstructionFile[]): string | undefined {
   if (files.length === 0) return undefined;
   const blocks = files.map(
     f =>
@@ -231,6 +241,8 @@ export interface PromptContext {
   instructions: InstructionFile[];
   /** Replaces the built-in identity section (from config or SHELL_AI_SYSTEM_MD). */
   customBase?: string;
+  /** Additional sections (e.g. the skills list), placed after project instructions. */
+  extraSections?: (string | undefined)[];
   /** Extra text appended at the end (e.g. --append-system-prompt). */
   append?: string;
 }
@@ -242,6 +254,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     environmentSection(ctx.env),
     modeSection(ctx.mode),
     instructionsSection(ctx.instructions),
+    ...(ctx.extraSections ?? []),
     ctx.append?.trim() || undefined,
   ];
   return sections.filter(Boolean).join('\n\n');

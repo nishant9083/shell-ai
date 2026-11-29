@@ -10,6 +10,12 @@ import {
   PermissionMode,
   ProviderMessage,
   appendProjectInstruction,
+  loadCustomCommands,
+  loadSkills,
+  loadSubagents,
+  projectHooksFile,
+  projectHooksStatus,
+  renderCommand,
   discoverInstructions,
   logger,
   toolRegistry,
@@ -126,7 +132,11 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'config', args: '[key value]', description: 'View or change settings' },
   { name: 'theme', args: '[name]', description: 'Color theme' },
   { name: 'jobs', description: 'Background commands started by the agent' },
-  { name: 'mcp', description: 'MCP server status' },
+  { name: 'mcp', args: '[trust|reconnect]', description: 'MCP servers, tools and prompts' },
+  { name: 'commands', description: 'Custom slash commands' },
+  { name: 'agents', description: 'Subagents available to the task tool' },
+  { name: 'skills', description: 'Skills the agent can load' },
+  { name: 'hooks', args: '[trust|reload]', description: 'Hooks that run on agent events' },
   { name: 'doctor', description: 'Check the model server, model, shells and tools', slow: true },
   { name: 'info', description: 'Model, server, paths and session' },
   { name: 'logs', description: 'Log viewer' },
@@ -534,8 +544,15 @@ export async function runCommand(input: string, ctx: CommandContext): Promise<Co
   const rest = args.join(' ').trim();
 
   switch (spec?.name) {
-    case 'help':
-      return { kind: 'text', text: HELP_TEXT, markdown: true };
+    case 'help': {
+      const extra = dynamicCommands(mcpManager);
+      const section = extra.length
+        ? `\n\n**Custom and MCP commands**\n${extra
+            .map(c => `- \`/${c.name}${c.args ? ` ${c.args}` : ''}\` ${c.description}`)
+            .join('\n')}`
+        : '';
+      return { kind: 'text', text: HELP_TEXT + section, markdown: true };
+    }
     case 'exit':
       return { kind: 'exit' };
     case 'new':
@@ -790,18 +807,55 @@ Everything runs locally; nothing is billed.`,
     }
 
     case 'mcp': {
+      const [sub, target] = args;
+      if (sub === 'trust') {
+        const trusted = await mcpManager.trust(target ?? 'all');
+        if (trusted.length === 0)
+          return { kind: 'text', tone: 'warn', text: 'No untrusted project servers to trust.' };
+        adapter.refreshTools();
+        return {
+          kind: 'text',
+          tone: 'success',
+          text: `Trusted and started: ${trusted.join(', ')}`,
+        };
+      }
+      if (sub === 'reconnect') {
+        await mcpManager.reconnect(target ?? 'all');
+        adapter.refreshTools();
+        return runCommand('/mcp', ctx);
+      }
       const connections = mcpManager.getConnections();
+      if (connections.length === 0) {
+        return {
+          kind: 'text',
+          markdown: true,
+          text: 'No MCP servers configured. Add one from your shell, e.g.\n\n```\nshell-ai mcp add github -e GITHUB_TOKEN=${GITHUB_TOKEN} -- npx -y @modelcontextprotocol/server-github\n```\n\nor put an `mcpServers` block in `~/.shell-ai/mcp.json` or the project’s `.mcp.json`.',
+        };
+      }
+      const icon: Record<string, string> = {
+        connected: '✓',
+        failed: '✗',
+        untrusted: '⚠',
+        disabled: '–',
+        connecting: '…',
+      };
+      const lines = connections.map(c => {
+        const counts = c.isConnected
+          ? ` · ${c.tools.length} tools${c.resources.length ? `, ${c.resources.length} resources` : ''}${c.prompts.length ? `, ${c.prompts.length} prompts` : ''}`
+          : '';
+        const detail =
+          c.status === 'untrusted'
+            ? ` · project server, not started until trusted (\`/mcp trust ${c.serverName}\`)`
+            : c.error
+              ? ` · ${c.error}`
+              : '';
+        return `- ${icon[c.status] ?? '?'} **${c.serverName}** *${c.scope}, ${c.transport}* ${c.status}${counts}${detail}`;
+      });
+      const prompts = mcpManager.getPrompts();
       return {
         kind: 'text',
-        text:
-          connections.length === 0
-            ? 'No MCP servers configured (~/.shell-ai/mcp.json).'
-            : connections
-                .map(
-                  c =>
-                    `${c.serverName}: ${c.isConnected ? 'connected' : 'disconnected'} (${c.tools.length} tools)`
-                )
-                .join('\n'),
+        markdown: true,
+        text: `**MCP servers**\n${lines.join('\n')}${prompts.length ? `\n\n**Prompts** (run as commands): ${prompts.map(p => `\`/${p.command}\``).join(', ')}` : ''}\n\n\`/mcp trust <name|all>\` · \`/mcp reconnect [name]\``,
       };
     }
 
@@ -829,13 +883,113 @@ Everything runs locally; nothing is billed.`,
     case 'prompt':
       return { kind: 'text', text: await adapter.getSystemPrompt() };
 
-    default:
+    case 'hooks': {
+      if (args[0] === 'trust') {
+        return adapter.trustHooks()
+          ? {
+              kind: 'text',
+              tone: 'success',
+              text: `Trusted ${projectHooksFile()}; its hooks are active now.`,
+            }
+          : { kind: 'text', tone: 'warn', text: 'This project has no .shell-ai/hooks.json.' };
+      }
+      if (args[0] === 'reload') {
+        adapter.reloadHooks();
+        return {
+          kind: 'text',
+          tone: 'success',
+          text: `Reloaded hooks (${adapter.getHooks().hooks.length} active).`,
+        };
+      }
+      const active = adapter.getHooks().hooks;
+      const project = projectHooksStatus();
+      const lines = active.map(
+        h =>
+          `- **${h.event}**${h.matcher ? ` \`${h.matcher}\`` : ''}: \`${h.command}\` *(${h.scope})*`
+      );
+      const projectNote =
+        project.exists && !project.trusted
+          ? `\n\n⚠ ${projectHooksFile()} exists but is not trusted, so its hooks do not run. Review it, then \`/hooks trust\`.`
+          : '';
+      return {
+        kind: 'text',
+        markdown: true,
+        text: `**Hooks** (${active.length} active)\n${lines.join('\n') || 'None. Add them under "hooks" in ~/.shell-ai/config.json or in .shell-ai/hooks.json.'}${projectNote}\n\nEvents: PreToolUse, PostToolUse, UserPromptSubmit, Stop. \`/hooks reload\` after editing.`,
+      };
+    }
+
+    case 'agents': {
+      const agents = loadSubagents();
+      return {
+        kind: 'text',
+        markdown: true,
+        text: `**Subagents** (used through the \`task\` tool)\n${agents.map(a => `- **${a.name}** *${a.scope}*${a.tools ? ` [${a.tools.join(', ')}]` : ''}: ${a.description}`).join('\n')}\n\nAdd your own in \`.shell-ai/agents/<name>.md\` (frontmatter: name, description, tools, model).`,
+      };
+    }
+
+    case 'skills': {
+      const skills = loadSkills();
+      return {
+        kind: 'text',
+        markdown: true,
+        text: skills.length
+          ? `**Skills** (loaded on demand)\n${skills.map(s => `- **${s.name}** *${s.scope}*: ${s.description}`).join('\n')}`
+          : 'No skills yet. Add a folder with a SKILL.md under `.shell-ai/skills/` (project) or `~/.shell-ai/skills/` (user).',
+      };
+    }
+
+    case 'commands': {
+      const custom = loadCustomCommands();
+      return {
+        kind: 'text',
+        markdown: true,
+        text: custom.length
+          ? `**Custom commands**\n${custom.map(c => `- \`/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ''}\` *${c.scope}*: ${c.description}`).join('\n')}`
+          : 'No custom commands. Add Markdown files to `.shell-ai/commands/` (project) or `~/.shell-ai/commands/` (user); the file name becomes the command and `$ARGUMENTS` is replaced by what you type after it.',
+      };
+    }
+
+    default: {
+      const name = (rawName ?? '').toLowerCase();
+      // Custom Markdown commands.
+      const custom = loadCustomCommands().find(c => c.name === name);
+      if (custom) return { kind: 'prompt', prompt: renderCommand(custom, rest) };
+      // Prompts offered by MCP servers.
+      const mcpPrompt = mcpManager.getPrompts?.().find(p => p.command === name);
+      if (mcpPrompt) {
+        try {
+          return {
+            kind: 'prompt',
+            prompt: await mcpManager.getPromptText(mcpPrompt.server, mcpPrompt.prompt.name, args),
+          };
+        } catch (error) {
+          return { kind: 'text', tone: 'error', text: (error as Error).message };
+        }
+      }
       return {
         kind: 'text',
         tone: 'warn',
         text: `Unknown command /${rawName ?? ''}. Type /help for the list.`,
       };
+    }
   }
+}
+
+/** Custom and MCP prompt commands, for the palette and /help. */
+export function dynamicCommands(mcpManager?: MCPManager): CommandSpec[] {
+  const custom = loadCustomCommands().map(c => ({
+    name: c.name,
+    args: c.argumentHint,
+    description: `${c.description} (${c.scope})`,
+  }));
+  const prompts = (mcpManager?.getPrompts?.() ?? []).map(p => ({
+    name: p.command,
+    args:
+      p.prompt.arguments?.map(a => (a.required ? `<${a.name}>` : `[${a.name}]`)).join(' ') ||
+      undefined,
+    description: `${p.prompt.description ?? p.prompt.name} (MCP ${p.server})`,
+  }));
+  return [...custom, ...prompts];
 }
 
 /** "# note" → append to AGENTS.md. */

@@ -27,3 +27,8 @@ export * from './store/paths.js';
 export * from './tools/tool.js';
 export { ToolRegistry } from './tools/tool-registry.js';
 export * from './mcp/manager.js';
+export * from './mcp/config.js';
+export * from './extensions/commands.js';
+export * from './extensions/hooks.js';
+export * from './extensions/subagents.js';
+export * from './extensions/skills.js';

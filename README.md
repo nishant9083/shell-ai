@@ -153,52 +153,88 @@ Read-only tools run freely. Tools that change files or run commands ask for appr
 
 Edits are refused if the agent has not read the file, or the file changed since it was read. Every file change is checkpointed, so `/undo` reverts the last turn. Each session also gets a scratch folder (exported to commands as `SHELL_AI_TMPDIR`), and commands run with non-interactive settings (`CI=1`, `GIT_TERMINAL_PROMPT=0`, `PAGER=cat`, …).
 
-## Model Context Protocol (MCP) Integration
+## Model Context Protocol (MCP)
 
-Shell AI supports the Model Context Protocol (MCP), allowing you to extend functionality by connecting to external MCP servers. This enables integration with databases, APIs, custom tools, and third-party services.
+Connect MCP servers to give the agent more tools (GitHub, databases, docs, browsers…). Shell AI uses the standard `mcpServers` format, so configs from other MCP clients work as-is.
 
-### MCP Configuration
+```bash
+# A local (stdio) server: the command goes after --
+shell-ai mcp add github -e GITHUB_TOKEN='${GITHUB_TOKEN}' -- npx -y @modelcontextprotocol/server-github
+# A remote server (streamable HTTP; add -t sse for SSE)
+shell-ai mcp add docs https://example.com/mcp -H 'Authorization: Bearer ${DOCS_TOKEN}'
+shell-ai mcp list
+shell-ai mcp remove docs
+```
 
-Create a configuration file at `~/.shell-ai/mcp.json` to define your MCP servers:
+Or edit the files directly:
 
 ```json
 {
-  "servers": [
-    {
-      "name": "github-server",
-      "enabled": true,
-      "http": {
-        "url": "https://api.github.com/mcp",
-        "auth": {
-          "type": "bearer",
-          "token": "your_github_token"
-        }
-      },
-      "description": "GitHub MCP server integration"
-    }
-  ],
-  "globalTimeout": 30000,
-  "maxConcurrentConnections": 10,
-  "enableAutoReconnect": true
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_TOKEN": "${GITHUB_TOKEN}" }
+    },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" } }
+  }
 }
 ```
 
-### Supported Transport Types
+- **Where:** `~/.shell-ai/mcp.json` (all projects), `.mcp.json` or `.shell-ai/mcp.json` in a project.
+- **Secrets:** `${VAR}` and `${VAR:-default}` are read from your environment, so tokens stay out of the file.
+- **Trust:** project servers can run commands, so they start only after you review them and run `/mcp trust`.
+- **Tools:** each server's tools appear as `mcp__<server>__<tool>`, and permission rules work on them (e.g. `/permissions allow mcp__github__search*`). Tools a server marks read-only run without asking. Use `includeTools` / `excludeTools` per server to limit what's exposed.
+- **Resources and prompts:** resources can be read with `mcp_list_resources` / `mcp_read_resource`. Server prompts become slash commands (`/mcp__<server>__<prompt>`).
+- **In the UI:** `/mcp` shows status, `/mcp reconnect` reconnects, and the v1 `servers: [...]` format is still read.
 
-- **HTTP**: Standard HTTP connections with authentication support
-- **SSE**: Server-Sent Events for real-time communication
-- **STDIO**: Local process communication for development
+## Extending Shell AI
 
-### Authentication Methods
+### Custom commands
+Put a Markdown file in `.shell-ai/commands/` (project) or `~/.shell-ai/commands/` (user); its name becomes a slash command, and subfolders become namespaces (`fe/component.md` → `/fe:component`).
 
-- **Bearer Token**: For OAuth2 and API tokens
-- **Basic Auth**: Username/password authentication
-- **API Key**: Custom API key headers
-- **OAuth2**: Full OAuth2 flow support
+```markdown
+---
+description: Review the staged changes
+argument-hint: [focus]
+---
+Review `git diff --staged`. Point out bugs and risky changes first. Focus on: $ARGUMENTS
+```
 
-### Available MCP Tools
+`$ARGUMENTS` is everything typed after the command; `$1`…`$9` are single words; `@path` attaches files. Command files never run shell commands themselves. `/commands` lists them.
 
-Once connected, MCP servers automatically expose their tools to the Shell AI agent. Tools are discovered dynamically and integrated into the existing tool registry.
+### Hooks
+Run your own commands on agent events, for example to format files after edits or to block risky commands:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [{ "matcher": "edit_file|write_file|multi_edit", "command": "npx prettier --write \"$SHELL_AI_FILE\"" }],
+    "PreToolUse": [{ "matcher": "shell", "command": "node scripts/check-command.js" }]
+  }
+}
+```
+
+| Event | When | Exit code 2 means |
+| --- | --- | --- |
+| `PreToolUse` | Before a tool runs | Block it (stderr is the reason given to the agent) |
+| `PostToolUse` | After a tool runs | stderr is fed back to the agent (e.g. lint errors) |
+| `UserPromptSubmit` | When you send a message | Block it; plain stdout is added as context |
+| `Stop` | When a turn ends | — |
+
+- **Input:** hooks get the event as JSON on stdin, plus `SHELL_AI_EVENT`, `SHELL_AI_TOOL`, `SHELL_AI_FILE`, `SHELL_AI_PROJECT_DIR` and `SHELL_AI_SESSION_ID`.
+- **JSON output:** a hook can print `{"decision":"block"|"allow","reason":"…"}`. `allow` skips the approval prompt, but never overrides a deny rule.
+- **Where:** user hooks go under `"hooks"` in `~/.shell-ai/config.json`. Project hooks go in `.shell-ai/hooks.json` and run only after `/hooks trust`; editing the file requires trusting it again.
+
+### Subagents
+The agent can hand a self-contained job to a subagent with the `task` tool. The subagent works in its own context window, and only its report comes back, which keeps long investigations from filling a local model's context.
+- **Built in:** `explore` (read-only) and `general`.
+- **Your own:** add `.shell-ai/agents/<name>.md` with `name`, `description`, `tools` and an optional `model` in the frontmatter, and the system prompt as the body.
+- **Fast model:** set `"models": { "fast": "qwen3:4b" }` to run subagents and conversation summaries on a smaller model.
+- **Listing:** `/agents` shows them.
+
+### Skills
+A skill is a folder with a `SKILL.md` (frontmatter `name` and `description`, then instructions), plus any scripts or references it needs, in `.shell-ai/skills/` or `~/.shell-ai/skills/`. Only the names and descriptions sit in the system prompt; the agent loads a skill with the `skill` tool when a task needs it. `/skills` lists them.
 
 ## Logging and Debugging
 

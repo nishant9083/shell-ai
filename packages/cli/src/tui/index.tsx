@@ -28,6 +28,7 @@ const HIDE_CURSOR = '\x1b[?25l';
 export async function startTui(options: StartTuiOptions): Promise<void> {
   const adapter = new AgentAdapter({
     configManager: options.configManager,
+    mcpManager: options.mcpManager,
     resume: options.resume,
     appendSystemPrompt: options.appendSystemPrompt,
   });

@@ -28,6 +28,7 @@ import {
 } from '../provider/types.js';
 import { AgentTool, ToolResult, toToolSpec } from '../tools/tool.js';
 import { logger } from '../utils/logger.js';
+import type { HookEvent, HookOutcome, HookPayload } from '../extensions/hooks.js';
 
 import { describeToolCall } from './approval.js';
 import { AgentEvent, ApprovalRequest, ApprovalResponse, TurnEndReason } from './events.js';
@@ -63,6 +64,13 @@ export interface AgentOptions {
   onTurnComplete?: (messages: ProviderMessage[]) => void;
   /** Called when the history is replaced, e.g. by compaction or loadHistory. */
   onHistoryReplaced?: (history: ProviderMessage[]) => void;
+  /** User hooks run on prompt submit, before/after tools and at the end of a turn. */
+  hooks?: HookRunnerLike;
+}
+
+/** What the agent needs from a hook runner (see extensions/hooks.ts). */
+export interface HookRunnerLike {
+  run(event: HookEvent, payload: HookPayload): Promise<HookOutcome>;
 }
 
 interface ModelResult {
@@ -342,14 +350,32 @@ export class Agent {
     if (this.running) throw new ShellAIError('PROVIDER_ERROR', 'The agent is already running');
     this.running = true;
     const turnId = randomUUID().slice(0, 8);
-    const content = this.options.prepareUserMessage?.(input) ?? input;
-    let turn: ProviderMessage[] = [{ role: 'user', content }];
+    let content = this.options.prepareUserMessage?.(input) ?? input;
     const failures = new Map<string, number>();
     let emptyAnswerRetried = false;
     let disableThinking = false;
     let reason: TurnEndReason = 'complete';
 
     yield { type: 'turn_start', turnId, model: this.options.model };
+
+    if (this.options.hooks) {
+      const submitted = await this.options.hooks.run('UserPromptSubmit', { prompt: input });
+      if (submitted.block) {
+        this.running = false;
+        yield {
+          type: 'error',
+          error: new ShellAIError(
+            'PERMISSION_DENIED',
+            `A hook blocked this message: ${submitted.block}`
+          ),
+        };
+        yield { type: 'done', reason: 'error' };
+        return;
+      }
+      if (submitted.feedback)
+        content = `${content}\n\n<hook_context>\n${submitted.feedback}\n</hook_context>`;
+    }
+    let turn: ProviderMessage[] = [{ role: 'user', content }];
 
     try {
       const info = await this.getModelInfo();
@@ -496,6 +522,7 @@ export class Agent {
       }
     }
 
+    void this.options.hooks?.run('Stop', { reason }).catch(() => undefined);
     yield { type: 'done', reason };
   }
 
@@ -622,7 +649,26 @@ export class Agent {
           results.set(p.call.id, errorResult(`${decision.reason} Do not retry this call.`));
           continue;
         }
-        if (decision.behavior === 'ask') {
+        // PreToolUse hooks can block a call or pre-approve it (never override a deny above).
+        let hookAllowed = false;
+        if (this.options.hooks) {
+          const pre = await this.options.hooks.run('PreToolUse', {
+            tool_name: p.tool.name,
+            tool_input: p.input,
+          });
+          if (pre.block) {
+            yield {
+              type: 'tool_denied',
+              id: p.call.id,
+              name: p.tool.name,
+              reason: `Blocked by hook: ${pre.block}`,
+            };
+            results.set(p.call.id, errorResult(`A hook blocked this call: ${pre.block}`));
+            continue;
+          }
+          hookAllowed = pre.allow === true;
+        }
+        if (decision.behavior === 'ask' && !hookAllowed) {
           const response = await this.options.requestApproval({
             toolCallId: p.call.id,
             tool: p.tool,
@@ -714,7 +760,18 @@ export class Agent {
       }
       await finished;
       const outputs = await all;
-      for (const { r, result, durationMs } of outputs) {
+      for (const { r, result: raw, durationMs } of outputs) {
+        let result = raw;
+        if (this.options.hooks) {
+          const post = await this.options.hooks.run('PostToolUse', {
+            tool_name: r.tool.name,
+            tool_input: r.input,
+            tool_result: { ok: raw.ok, content: raw.content },
+          });
+          if (post.feedback) {
+            result = { ...raw, content: `${raw.content}\n\n[Hook feedback]\n${post.feedback}` };
+          }
+        }
         results.set(r.call.id, result);
         logger.info('Tool call', 'agent', {
           turnId,

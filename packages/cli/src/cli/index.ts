@@ -1,11 +1,12 @@
 import { randomUUID } from 'crypto';
 
 import { Command } from 'commander';
-import { ConfigManager, MCPManager, PERMISSION_MODES, logger, toolRegistry } from '@shell-ai/core';
+import { ConfigManager, MCPManager, PERMISSION_MODES, logger } from '@shell-ai/core';
 
 import { startTui } from '../tui/index.js';
 
 import { ensureModelInstalled } from './onboarding.js';
+import { registerMcpCommand } from './mcp-command.js';
 import { AgentAdapter } from './agent-adapter.js';
 import { OUTPUT_FORMATS, buildPrompt, readStdin, runHeadless } from './headless.js';
 
@@ -106,10 +107,10 @@ export async function main(): Promise<void> {
       if (options.print !== undefined) {
         const mcpManager = new MCPManager();
         await mcpManager.initialize();
-        toolRegistry.registerMultiple(mcpManager.getTools());
         // Nobody can answer approval prompts here, so the adapter denies them.
         const adapter = new AgentAdapter({
           configManager,
+          mcpManager,
           resume,
           appendSystemPrompt: options.appendSystemPrompt,
         });
@@ -131,8 +132,6 @@ export async function main(): Promise<void> {
 
       const mcpManager = new MCPManager();
       await mcpManager.initialize();
-      const mcpTools = mcpManager.getTools();
-      toolRegistry.registerMultiple(mcpTools);
 
       if (!process.stdin.isTTY) {
         console.error(
@@ -157,6 +156,9 @@ export async function main(): Promise<void> {
       process.exit(0);
     }
 
+    // Options after a subcommand (e.g. "mcp add x -- npx -y …") belong to that subcommand.
+    program.enablePositionalOptions();
+    registerMcpCommand(program);
     await program.parseAsync(process.argv);
   } catch (error) {
     console.error(error);

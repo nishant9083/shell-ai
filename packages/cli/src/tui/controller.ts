@@ -11,6 +11,7 @@ import {
   PermissionMode,
   applyEdits,
   discoverInstructions,
+  projectHooksStatus,
   logger,
   projectDataDir,
   readJsonFile,
@@ -24,6 +25,8 @@ import {
   COMMANDS,
   CONFIG_KEYS,
   CommandContext,
+  CommandSpec,
+  dynamicCommands,
   CommandResult,
   PickerKind,
   SessionStats,
@@ -170,6 +173,7 @@ export class TuiController {
   private hintTimer: NodeJS.Timeout | null = null;
   private fileIndex: string[] | null = null;
   private modelCache: string[] | null = null;
+  private dynamicCache: { at: number; specs: CommandSpec[] } | null = null;
   private stats: SessionStats = emptyStats();
 
   constructor(private options: ControllerOptions) {
@@ -223,6 +227,21 @@ export class TuiController {
         message: (error as Error).message,
         hint: 'Run /doctor to check your setup.',
       });
+    }
+    const untrusted =
+      this.options.mcpManager.getConnections?.().filter(c => c.status === 'untrusted') ?? [];
+    if (untrusted.length) {
+      this.notice(
+        `This project configures MCP servers that are not trusted yet: ${untrusted.map(c => c.serverName).join(', ')}. Review them in .mcp.json, then run /mcp trust.`,
+        'warn'
+      );
+    }
+    const hooks = projectHooksStatus();
+    if (hooks.exists && !hooks.trusted) {
+      this.notice(
+        'This project has hooks in .shell-ai/hooks.json that are not trusted, so they do not run. Review the file, then run /hooks trust.',
+        'warn'
+      );
     }
     if (discoverInstructions().filter(f => f.scope === 'project').length === 0) {
       this.notice(
@@ -606,6 +625,18 @@ export class TuiController {
 
   // ── completions ────────────────────────────────────────────────────────
 
+  /** Custom and MCP prompt commands, re-read at most every few seconds. */
+  private dynamicCommandsCached(): CommandSpec[] {
+    if (!this.dynamicCache || Date.now() - this.dynamicCache.at > 3000) {
+      try {
+        this.dynamicCache = { at: Date.now(), specs: dynamicCommands(this.options.mcpManager) };
+      } catch {
+        this.dynamicCache = { at: Date.now(), specs: [] };
+      }
+    }
+    return this.dynamicCache.specs;
+  }
+
   private commandTakesArgs(value: string): boolean {
     const name = value.replace(/^\//, '').trim();
     const spec = COMMANDS.find(c => c.name === name);
@@ -636,7 +667,8 @@ export class TuiController {
     const argMatch = before.match(/^\/(model|resume|mode|theme|config)\s+(\S*)$/);
     if (/^\/\S*$/.test(before)) {
       const query = before.slice(1);
-      items = COMMANDS.map(c => ({ c, score: fuzzyScore(query, c.name) }))
+      items = [...COMMANDS, ...this.dynamicCommandsCached()]
+        .map(c => ({ c, score: fuzzyScore(query, c.name) }))
         .filter(x => x.score >= 0)
         .sort((a, b) => b.score - a.score)
         .map(({ c }) => ({
@@ -745,9 +777,12 @@ export class TuiController {
       case 'text':
         this.notice(result.text, result.tone ?? 'info', result.markdown);
         break;
-      case 'prompt':
-        await this.runAgent(result.prompt);
+      case 'prompt': {
+        const { prompt, attached } = expandFileReferences(result.prompt, process.cwd());
+        for (const file of attached) this.options.adapter.markFileRead(file);
+        await this.runAgent(prompt);
         break;
+      }
       case 'new':
         // New conversation: fresh agent history, new session, clean screen.
         this.options.adapter.clearHistory();

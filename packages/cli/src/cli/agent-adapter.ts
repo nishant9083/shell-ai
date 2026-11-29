@@ -3,6 +3,16 @@ import * as path from 'path';
 import {
   Agent,
   CoreToolServices,
+  HookRunner,
+  createSkillTool,
+  createTaskTool,
+  environmentSection,
+  instructionsSection,
+  loadHooks,
+  loadSkills,
+  loadSubagents,
+  skillsPromptSection,
+  trustProjectHooks,
   ModelInfo,
   PermissionMode,
   ProviderMessage,
@@ -16,6 +26,7 @@ import {
   ConfigManager,
   EnvironmentInfo,
   FactStore,
+  MCPManager,
   PermissionEngine,
   PromptProfile,
   Provider,
@@ -44,6 +55,8 @@ interface AgentAdapterProps {
   appendSystemPrompt?: string;
   sessionStore?: SessionStore;
   factStore?: FactStore;
+  /** MCP servers whose tools the agent can use. */
+  mcpManager?: MCPManager;
 }
 
 export interface UsageSnapshot {
@@ -77,6 +90,8 @@ export class AgentAdapter {
   private coreTools: AgentTool[];
   private services: CoreToolServices;
   private tempDir: string;
+  private mcpManager?: MCPManager;
+  private hooks: HookRunner;
 
   constructor(props: AgentAdapterProps) {
     this.configManager = props.configManager;
@@ -85,6 +100,7 @@ export class AgentAdapter {
     this.provider = createProvider(config);
     this.sessions = props.sessionStore ?? new SessionStore();
     this.facts = props.factStore ?? getFactStore();
+    this.mcpManager = props.mcpManager;
 
     // Resolve the session first: its id names the scratch directory and checkpoint file.
     const opened = this.resolveSession(props.resume, config.currentModel);
@@ -96,25 +112,60 @@ export class AgentAdapter {
       env: agentCommandEnv(this.tempDir),
       checkpointFile: path.join(this.sessions.dir, `${this.session.id}.checkpoints.json`),
     });
-    this.coreTools = core.tools;
     this.services = core.services;
+    const permissions = new PermissionEngine({
+      ...config.permissions,
+      trustedDirs: [this.tempDir],
+    });
+    const fastModel = () => this.configManager.getConfig().models?.fast || this.agent.getModel();
+
+    // Extension tools: subagents (task) and on-demand skills.
+    const taskTool = createTaskTool({
+      provider: this.provider,
+      model: fastModel,
+      tools: () => this.agent.getTools(),
+      permissions,
+      requestApproval: request => this.approvalHandler(request),
+      context: () =>
+        [environmentSection(this.env), instructionsSection(discoverInstructions(this.env.cwd))]
+          .filter(Boolean)
+          .join('\n\n'),
+      contextWindow: config.contextWindow,
+      maxTokens: config.maxTokens,
+      temperature: config.temperature,
+      subagents: () => loadSubagents(this.env.cwd),
+    });
+    this.coreTools = [...core.tools, taskTool, createSkillTool(() => loadSkills(this.env.cwd))];
+
+    this.hooks = new HookRunner({
+      hooks: loadHooks(config.hooks, process.cwd()),
+      shell: this.env.shells?.[0],
+      cwd: process.cwd(),
+      sessionId: this.session.id,
+      env: agentCommandEnv(this.tempDir),
+    });
 
     this.agent = new Agent({
       provider: this.provider,
       model: config.currentModel,
-      tools: this.getEnabledTools(),
-      permissions: new PermissionEngine({ ...config.permissions, trustedDirs: [this.tempDir] }),
+      tools: [],
+      permissions,
       systemPrompt: () => this.systemPrompt,
       contextWindow: config.contextWindow,
       maxTokens: config.maxTokens,
       temperature: config.temperature,
       think: config.think ?? true,
+      compactionModel: config.models?.fast,
+      hooks: this.hooks,
       prepareUserMessage: input => withTurnContext(input, formatFacts(this.facts.relevant(input))),
       onTurnComplete: messages => this.session.append(messages),
       onHistoryReplaced: history => this.session.reset(history),
       requestApproval: request => this.approvalHandler(request),
     });
+    this.agent.setTools(this.getEnabledTools());
 
+    // Servers can add or remove tools at runtime (MCP list_changed).
+    this.mcpManager?.onChange(() => this.refreshTools());
     if (opened.messages.length > 0) {
       this.agent.loadHistory(opened.messages);
       this.resumedMessages = opened.messages.length;
@@ -144,14 +195,36 @@ export class AgentAdapter {
     const enabled = new Set(this.configManager.getConfig().enabledTools);
     const legacy = toolRegistry
       .list()
-      .filter(tool => enabled.has(tool.name) || tool.name.startsWith('mcp-'))
+      .filter(tool => enabled.has(tool.name))
       .map(tool => fromLangChainTool(tool));
-    return [...this.coreTools.filter(t => enabled.has(t.name)), ...legacy];
+    const mcp = this.mcpManager?.getAgentTools() ?? [];
+    // The skill tool only appears when there are skills to load.
+    const hasSkills = loadSkills(this.env.cwd).length > 0;
+    const core = this.coreTools.filter(
+      t => enabled.has(t.name) && (t.name !== 'skill' || hasSkills)
+    );
+    return [...core, ...legacy, ...mcp];
   }
 
   /** Record that the model has seen a file (it was attached with @), so it may edit it. */
   markFileRead(file: string): void {
     this.services.files.record(file);
+  }
+
+  getHooks(): HookRunner {
+    return this.hooks;
+  }
+
+  /** Reload hooks after editing the config or trusting the project's hooks file. */
+  reloadHooks(): void {
+    this.hooks.setHooks(loadHooks(this.configManager.getConfig().hooks, process.cwd()));
+  }
+
+  /** Trust the project's .shell-ai/hooks.json (current content) and load it. */
+  trustHooks(): boolean {
+    const trusted = trustProjectHooks(process.cwd());
+    if (trusted) this.reloadHooks();
+    return trusted;
   }
 
   /** Set who answers approval requests (the interactive UI). */
@@ -231,6 +304,7 @@ export class AgentAdapter {
       env: this.env,
       mode: this.agent.permissions.getMode(),
       instructions: discoverInstructions(this.env.cwd),
+      extraSections: [skillsPromptSection(loadSkills(this.env.cwd))],
       customBase,
       append: this.appendSystemPrompt,
     });

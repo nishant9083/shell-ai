@@ -331,7 +331,7 @@ describe('environment and permissions', () => {
       'memory-add', 'memory-delete', 'file-grep', 'grep-replace', 'search-file-content',
     ];
     expect(migrateToolNames(v1Defaults)).toEqual(DEFAULT_TOOLS);
-    expect(migrateToolNames(['file-read'])).toEqual(['read_file', 'todo_write', 'web_fetch']);
+    expect(migrateToolNames(['file-read'])).toEqual(['read_file', 'todo_write', 'task', 'skill', 'web_fetch']);
     expect(migrateToolNames(['read_file', 'grep'])).toEqual(['read_file', 'grep']);
   });
 });
