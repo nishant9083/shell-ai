@@ -123,6 +123,11 @@ function toolRules(tools: AgentTool[], env: EnvironmentInfo, profile: PromptProf
       '- Before a command that changes the system (installs, deletes, git operations), say what it does.'
     );
   }
+  if (has('semantic_search')) {
+    rules.push(
+      '- When you do not know the names involved, use `semantic_search` to find code by meaning; use `grep` for exact names.'
+    );
+  }
   if (has('task')) {
     rules.push(
       '- Delegate broad searches or self-contained subtasks to `task` (a subagent with its own context) so your context stays small. Give it complete instructions; it cannot see this conversation.'

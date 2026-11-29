@@ -207,6 +207,20 @@ export class OllamaProvider implements Provider {
     }
   }
 
+  async embed(model: string, texts: string[]): Promise<number[][]> {
+    try {
+      const response = await this.client.embed({
+        model,
+        input: texts,
+        truncate: true,
+        keep_alive: this.keepAlive,
+      });
+      return response.embeddings;
+    } catch (error) {
+      throw mapOllamaError(error, this.baseUrl, model);
+    }
+  }
+
   async checkConnection(): Promise<boolean> {
     try {
       await this.client.list();

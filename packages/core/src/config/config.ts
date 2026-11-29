@@ -23,6 +23,7 @@ export const DEFAULT_TOOLS = [
   'list_dir',
   'glob',
   'grep',
+  'repo_map',
   'shell',
   'shell_output',
   'shell_kill',
@@ -65,7 +66,7 @@ export function migrateToolNames(names: string[]): string[] {
   const migrated = new Set<string>();
   for (const name of names) (V1_TOOL_NAMES[name] ?? [name]).forEach(n => migrated.add(n));
   // Tools that had no v1 equivalent are new capabilities; enable them too.
-  ['todo_write', 'task', 'skill', 'web_fetch'].forEach(n => migrated.add(n));
+  ['todo_write', 'task', 'skill', 'web_fetch', 'repo_map'].forEach(n => migrated.add(n));
   return DEFAULT_TOOLS.filter(n => migrated.has(n)).concat(
     [...migrated].filter(n => !DEFAULT_TOOLS.includes(n))
   );

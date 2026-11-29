@@ -366,6 +366,26 @@ async function doctor(ctx: CommandContext): Promise<string> {
           `Context window ${window} tokens${info.contextLength ? ` (model supports ${info.contextLength})` : ''}`
         )
       );
+      const embedModel = config.models?.embed;
+      if (embedModel) {
+        try {
+          const vectors = await provider.embed?.(embedModel, ['test']);
+          lines.push(
+            vectors?.[0]?.length
+              ? ok(
+                  `Embedding model ${embedModel} (${vectors[0].length} dimensions) for semantic_search`
+                )
+              : bad(`Embedding model ${embedModel} returned nothing`, 'Check the model name.')
+          );
+        } catch (error) {
+          lines.push(
+            bad(
+              `Embedding model ${embedModel}: ${(error as Error).message}`,
+              `Pull it with \`ollama pull ${embedModel}\` or change models.embed with /config.`
+            )
+          );
+        }
+      }
     } catch (error) {
       lines.push(
         bad(`Model problem: ${(error as Error).message}`, 'Pick another model with /model.')

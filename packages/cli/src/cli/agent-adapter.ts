@@ -3,6 +3,12 @@ import * as path from 'path';
 import {
   Agent,
   CoreToolServices,
+  SemanticIndex,
+  createSemanticSearchTool,
+  projectDataDir,
+  createRepoMapTool,
+  projectRoot,
+  repoMapSection,
   HookRunner,
   createSkillTool,
   createTaskTool,
@@ -45,6 +51,16 @@ import {
   toolRegistry,
   withTurnContext,
 } from '@shell-ai/core';
+
+/** Tools left out for small models (compact prompt profile). */
+const COMPACT_SKIP = new Set([
+  'wikipedia_search',
+  'memory_list',
+  'memory_delete',
+  'multi_edit',
+  'repo_map',
+  'shell_kill',
+]);
 
 interface AgentAdapterProps {
   configManager: ConfigManager;
@@ -134,7 +150,28 @@ export class AgentAdapter {
       temperature: config.temperature,
       subagents: () => loadSubagents(this.env.cwd),
     });
-    this.coreTools = [...core.tools, taskTool, createSkillTool(() => loadSkills(this.env.cwd))];
+    this.coreTools = [
+      ...core.tools,
+      taskTool,
+      createSkillTool(() => loadSkills(this.env.cwd)),
+      createRepoMapTool(() => projectRoot(this.env.cwd)),
+    ];
+    // Semantic search needs an embedding model; offer it only when one is configured.
+    const embedModel = config.models?.embed;
+    if (embedModel) {
+      let index: SemanticIndex | undefined;
+      this.coreTools.push(
+        createSemanticSearchTool(
+          () =>
+            (index ??= new SemanticIndex({
+              root: projectRoot(this.env.cwd),
+              provider: this.provider,
+              model: embedModel,
+              file: path.join(projectDataDir(this.env.cwd), 'semantic-index.json'),
+            }))
+        )
+      );
+    }
 
     this.hooks = new HookRunner({
       hooks: loadHooks(config.hooks, process.cwd()),
@@ -196,10 +233,32 @@ export class AgentAdapter {
     const mcp = this.mcpManager?.getAgentTools() ?? [];
     // The skill tool only appears when there are skills to load.
     const hasSkills = loadSkills(this.env.cwd).length > 0;
+    // Small models do better with fewer tools: drop rarely needed ones on the compact profile.
+    const compactSkip = this.profile === 'compact' ? COMPACT_SKIP : new Set<string>();
     const core = this.coreTools.filter(
-      t => enabled.has(t.name) && (t.name !== 'skill' || hasSkills)
+      t =>
+        (enabled.has(t.name) || t.name === 'semantic_search') &&
+        (t.name !== 'skill' || hasSkills) &&
+        !compactSkip.has(t.name)
     );
-    return [...core, ...legacy, ...mcp];
+    return [...core, ...legacy.filter(t => !compactSkip.has(t.name)), ...mcp];
+  }
+
+  /** Repository map for the prompt, sized for the model (computed once per session). */
+  private repoMapSection(): string | undefined {
+    const settings = this.configManager.getConfig().repoMap;
+    if (settings?.enabled === false) return undefined;
+    const byProfile = { compact: 500, standard: 1200, full: 2500 }[this.profile];
+    const budget = Math.min(
+      settings?.maxTokens ?? byProfile,
+      Math.floor(this.agent.getContextWindow() * 0.1)
+    );
+    try {
+      return repoMapSection(projectRoot(this.env.cwd), budget);
+    } catch (error) {
+      logger.warn('Could not build the repository map', 'repo-map', error);
+      return undefined;
+    }
   }
 
   /** Record that the model has seen a file (it was attached with @), so it may edit it. */
@@ -287,7 +346,11 @@ export class AgentAdapter {
   /** Rebuild the system prompt (cheap; the result is identical unless something changed). */
   private async refreshPrompt(): Promise<void> {
     const info = await this.agent.getModelInfo().catch(() => undefined);
-    this.profile = info ? selectProfile(info, this.agent.getContextWindow()) : 'standard';
+    const profile = info ? selectProfile(info, this.agent.getContextWindow()) : 'standard';
+    if (profile !== this.profile) {
+      this.profile = profile;
+      this.refreshTools();
+    }
     let customBase = this.configManager.getConfig().systemPrompt;
     try {
       customBase ||= loadSystemPromptOverride() ?? '';
@@ -300,7 +363,7 @@ export class AgentAdapter {
       env: this.env,
       mode: this.agent.permissions.getMode(),
       instructions: discoverInstructions(this.env.cwd),
-      extraSections: [skillsPromptSection(loadSkills(this.env.cwd))],
+      extraSections: [this.repoMapSection(), skillsPromptSection(loadSkills(this.env.cwd))],
       customBase,
       append: this.appendSystemPrompt,
     });

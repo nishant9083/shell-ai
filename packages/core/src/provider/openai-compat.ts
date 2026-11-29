@@ -243,6 +243,16 @@ export class OpenAICompatProvider implements Provider {
     return { name: model, capabilities: { tools: true, vision: false, thinking: false } };
   }
 
+  async embed(model: string, texts: string[], signal?: AbortSignal): Promise<number[][]> {
+    const response = await this.request(
+      '/embeddings',
+      { method: 'POST', signal, body: JSON.stringify({ model, input: texts }) },
+      model
+    );
+    const body = (await response.json()) as { data?: { embedding: number[]; index?: number }[] };
+    return (body.data ?? []).sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map(d => d.embedding);
+  }
+
   async checkConnection(): Promise<boolean> {
     try {
       await this.listModels();

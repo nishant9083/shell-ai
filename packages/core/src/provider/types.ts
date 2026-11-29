@@ -78,4 +78,6 @@ export interface Provider {
   listModels(): Promise<ModelInfo[]>;
   getModelInfo(model: string): Promise<ModelInfo>;
   checkConnection(): Promise<boolean>;
+  /** Embed texts with an embedding model (optional; used by the semantic index). */
+  embed?(model: string, texts: string[], signal?: AbortSignal): Promise<number[][]>;
 }

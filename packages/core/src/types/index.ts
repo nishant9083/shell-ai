@@ -94,7 +94,7 @@ export interface AppConfig {
   /** Ask reasoning models to think before answering (default true). */
   think?: boolean;
   /** Optional smaller model for summaries and subagents (defaults to currentModel). */
-  models?: { fast?: string };
+  models?: { fast?: string; embed?: string };
   /** User hooks (see extensions/hooks.ts). */
   hooks?: Partial<
     Record<
@@ -102,6 +102,8 @@ export interface AppConfig {
       { matcher?: string; command: string; timeout?: number }[]
     >
   >;
+  /** Repository map in the system prompt (default on; budget scales with the model). */
+  repoMap?: { enabled?: boolean; maxTokens?: number };
   /** Terminal UI color theme: dark, light, high-contrast or mono. */
   theme?: string;
   currentModel: string;

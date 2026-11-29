@@ -19,6 +19,8 @@ export * from './context/budget.js';
 export * from './context/compaction.js';
 export * from './context/environment.js';
 export * from './context/instructions.js';
+export * from './context/repo-map.js';
+export * from './context/semantic-index.js';
 export * from './memory/facts.js';
 export * from './prompts/builder.js';
 export { loadSystemPromptOverride, getCompressionPrompt } from './prompts/prompts.js';
