@@ -228,6 +228,75 @@ function toolMeta(tool: ToolView): string {
   return parts.join(' · ');
 }
 
+/**
+ * Tool output. Compact mode draws a gutter; verbose mode (Ctrl+O) draws a bordered box
+ * so long output is clearly separated from the conversation.
+ */
+function OutputBlock({
+  lines,
+  verbose,
+  total,
+  from = 'end',
+  color,
+}: {
+  lines: string[];
+  verbose: boolean;
+  /** Total line count when `lines` is a slice, for the "n more lines" note. */
+  total?: number;
+  from?: 'start' | 'end';
+  color?: string;
+}) {
+  const { theme, glyphs, width } = useUi();
+  const unicode = glyphs.gutter === '│';
+  const tone = c(theme, color ?? theme.muted);
+  const hidden = total !== undefined ? total - lines.length : 0;
+  const note =
+    hidden > 0
+      ? `${glyphs.ellipsis} ${hidden} ${from === 'end' ? 'earlier' : 'more'} line${hidden === 1 ? '' : 's'}${verbose ? '' : ' (Ctrl+O to expand)'}`
+      : '';
+  if (!verbose) {
+    return (
+      <Box flexDirection="column" paddingLeft={2}>
+        {from === 'end' && note && (
+          <Text color={c(theme, theme.muted)}>{`${glyphs.gutter} ${note}`}</Text>
+        )}
+        {lines.map((l, i) => (
+          <Text key={i} color={tone} wrap="truncate-end">
+            {glyphs.gutter} {truncateEnd(l, width - 6)}
+          </Text>
+        ))}
+        {from === 'start' && note && (
+          <Text color={c(theme, theme.muted)}>{`${glyphs.gutter} ${note}`}</Text>
+        )}
+      </Box>
+    );
+  }
+  return (
+    <Box
+      flexDirection="column"
+      marginLeft={2}
+      width={Math.max(20, width - 2)}
+      paddingX={1}
+      borderStyle={unicode ? 'round' : 'classic'}
+      borderColor={c(theme, theme.border)}
+    >
+      {from === 'end' && note && <Text color={c(theme, theme.muted)}>{note}</Text>}
+      {lines.map((l, i) => (
+        <Text key={i} color={tone} wrap="truncate-end">
+          {truncateEnd(l, Math.max(10, width - 8)) || ' '}
+        </Text>
+      ))}
+      {from === 'start' && note && <Text color={c(theme, theme.muted)}>{note}</Text>}
+    </Box>
+  );
+}
+
+function allLines(text: string): string[] {
+  const lines = text.replace(/\r/g, '').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines;
+}
+
 export function ToolCard({ tool, verbose }: { tool: ToolView; verbose: boolean }) {
   const { theme, glyphs, width, cwd, bp } = useUi();
   const { verb, target } = summarizeTool(tool.name, tool.input, cwd);
@@ -256,17 +325,7 @@ export function ToolCard({ tool, verbose }: { tool: ToolView; verbose: boolean }
   let body: React.ReactNode = null;
   if (tool.status === 'running') {
     const lines = tailLines(tool.output, verbose ? 15 : 5);
-    if (lines.length) {
-      body = (
-        <Box flexDirection="column" paddingLeft={2}>
-          {lines.map((l, i) => (
-            <Text key={i} color={c(theme, theme.muted)} wrap="truncate-end">
-              {glyphs.gutter} {truncateEnd(l, width - 6)}
-            </Text>
-          ))}
-        </Box>
-      );
-    }
+    if (lines.length) body = <OutputBlock lines={lines} verbose={verbose} />;
   } else if (tool.status === 'denied' || (tool.status === 'error' && tool.name !== 'shell')) {
     body = (
       <Box paddingLeft={2}>
@@ -281,37 +340,37 @@ export function ToolCard({ tool, verbose }: { tool: ToolView; verbose: boolean }
     (tool.name === 'edit_file' || tool.name === 'multi_edit' || tool.name === 'write_file')
   ) {
     const diff = diffLines(display.before ?? '', display.after);
-    body = (
+    const stats =
+      display.before === null ? `new file, ${diff.added} lines` : `+${diff.added} −${diff.removed}`;
+    body = verbose ? (
+      <Box
+        flexDirection="column"
+        marginLeft={2}
+        width={Math.max(20, width - 2)}
+        paddingX={1}
+        borderStyle={glyphs.gutter === '│' ? 'round' : 'classic'}
+        borderColor={c(theme, theme.border)}
+      >
+        <Text color={c(theme, theme.muted)}>{stats}</Text>
+        <DiffView diff={diff} maxLines={200} />
+      </Box>
+    ) : (
       <Box flexDirection="column" paddingLeft={2}>
         <Text color={c(theme, theme.muted)}>
-          {glyphs.gutter}{' '}
-          {display.before === null
-            ? `new file, ${diff.added} lines`
-            : `+${diff.added} −${diff.removed}`}
+          {glyphs.gutter} {stats}
         </Text>
-        <DiffView diff={diff} maxLines={verbose ? 200 : 10} />
+        <DiffView diff={diff} maxLines={10} />
       </Box>
     );
   } else if (tool.name === 'shell' && tool.result) {
-    const output = tool.result.replace(/^Exit code:[^\n]*\n?/, '');
-    const lines = tailLines(output, verbose ? 40 : 4);
-    if (lines.length && !(lines.length === 1 && lines[0] === '(no output)')) {
-      body = (
-        <Box flexDirection="column" paddingLeft={2}>
-          {lines.map((l, i) => (
-            <Text key={i} color={c(theme, theme.muted)} wrap="truncate-end">
-              {glyphs.gutter} {truncateEnd(l, width - 6)}
-            </Text>
-          ))}
-        </Box>
-      );
+    const all = allLines(tool.result.replace(/^Exit code:[^\n]*\n?/, ''));
+    if (all.length && !(all.length === 1 && all[0] === '(no output)')) {
+      const lines = all.slice(-(verbose ? 60 : 4));
+      body = <OutputBlock lines={lines} total={all.length} verbose={verbose} />;
     }
   } else if (verbose && tool.result) {
-    body = (
-      <Box paddingLeft={2}>
-        <Text color={c(theme, theme.muted)}>{tailLines(tool.result, 30).join('\n')}</Text>
-      </Box>
-    );
+    const all = allLines(tool.result);
+    body = <OutputBlock lines={all.slice(0, 60)} total={all.length} from="start" verbose />;
   }
 
   return (

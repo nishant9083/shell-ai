@@ -276,6 +276,16 @@ export class Agent {
     return true;
   }
 
+  /** History that a summary failed to shrink; not retried until the history changes. */
+  private unsummarizableHistory: ProviderMessage[] | null = null;
+
+  private summaryWorthTrying(keep: number): boolean {
+    if (this.unsummarizableHistory === this.history) return false;
+    const older = this.history.slice(0, recentTurnsStart(this.history, keep));
+    // A summary costs a model call and a few hundred tokens itself.
+    return this.estimator.estimateMessages(older) >= 1500;
+  }
+
   /**
    * Keep the conversation under the compaction threshold: first prune old tool outputs
    * (free), then summarize older turns (one model call).
@@ -310,14 +320,18 @@ export class Agent {
       yield { type: 'compaction', method: 'prune', beforeTokens, afterTokens: total() };
     }
 
-    // Stage 2: summarize older turns.
-    if (total() > limit) {
+    // Stage 2: summarize older turns, but only when that can actually help. When the
+    // current turn is what is large, summarizing earlier turns frees little, and the
+    // same history would be summarized again on every step.
+    if (total() > limit && this.summaryWorthTrying(keep)) {
+      let compacted = false;
       try {
-        yield* this.compact(signal);
+        compacted = yield* this.compact(signal);
       } catch (error) {
         if (isAbortError(error) || signal.aborted) throw error;
         logger.warn('Compaction failed; falling back to trimming', 'agent', error);
       }
+      if (!compacted) this.unsummarizableHistory = this.history;
     }
     return turn;
   }

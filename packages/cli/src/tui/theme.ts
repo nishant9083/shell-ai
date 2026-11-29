@@ -33,7 +33,8 @@ const DARK: Theme = {
   name: 'dark',
   accent: 'cyan',
   muted: 'gray',
-  text: 'white',
+  // Primary text uses the terminal's own foreground, so no theme can hide it.
+  text: '',
   user: 'blueBright',
   success: 'green',
   warning: 'yellow',
@@ -49,7 +50,6 @@ const LIGHT: Theme = {
   ...DARK,
   name: 'light',
   accent: 'blue',
-  text: 'black',
   user: 'blue',
   muted: 'gray',
 };

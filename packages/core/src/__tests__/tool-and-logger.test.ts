@@ -63,6 +63,12 @@ describe('logger redaction', () => {
       apiKey: '[REDACTED]',
       nested: { password: '[REDACTED]', ok: 'visible' },
     });
+    // Token counts are numbers, not secrets.
+    expect(redact({ promptTokens: 900, maxTokens: 2048, token: 'abc' })).toEqual({
+      promptTokens: 900,
+      maxTokens: 2048,
+      token: '[REDACTED]',
+    });
   });
 
   it('writes redacted JSON lines to the log file', async () => {

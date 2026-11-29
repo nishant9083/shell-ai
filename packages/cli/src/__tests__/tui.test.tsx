@@ -131,6 +131,22 @@ describe('diff and formatting', () => {
       path.join('src', 'a.ts')
     );
     expect(summarizeTool('mcp-github-create_issue', { title: 'Bug' }).verb).toBe('MCP github-create_issue');
+    expect(summarizeTool('mcp__github__create_issue', { title: 'Bug' })).toEqual({
+      verb: 'github › create_issue',
+      target: 'Bug',
+    });
+    expect(summarizeTool('read_file', { path: 'a.ts', offset: 10, limit: 20 }).target).toBe('a.ts (lines 10–29)');
+    expect(summarizeTool('glob', { pattern: '**/*.ts', path: 'src' }).target).toBe(`**/*.ts in src`);
+    expect(summarizeTool('grep', { pattern: 'TODO', glob: '*.ts' }).target).toBe('/TODO/ (*.ts)');
+    expect(summarizeTool('task', { description: 'find auth code', agent: 'explore' })).toEqual({
+      verb: 'Delegate',
+      target: 'explore: find auth code',
+    });
+  });
+
+  it('never colors primary text, so no theme can hide it', async () => {
+    const { resolveTheme } = await import('../tui/theme.js');
+    for (const name of ['dark', 'light', 'high-contrast']) expect(resolveTheme(name, {}).text).toBe('');
   });
 
   it('truncates paths in the middle and hides streamed tool-call markup', () => {
@@ -434,6 +450,32 @@ describe('components', () => {
     expect(frame).toContain('+1 −1');
     expect(frame).toContain('- return a - b;');
     expect(frame).toContain('+ return a + b;');
+  });
+
+  it.each(widths)('Ctrl+O shows full output in a bordered box at %i columns', width => {
+    const result = Array.from({ length: 70 }, (_, i) => `line ${i + 1}`).join('\n');
+    const tool = {
+      id: '4',
+      name: 'read_file',
+      input: { path: 'src/a.ts' },
+      status: 'ok' as const,
+      output: '',
+      result,
+      startedAt: 0,
+      display: { lines: 70 },
+    };
+    const compact = at(width, <ToolCard verbose={false} tool={tool} />);
+    expect(compact).toContain('Read src');
+    expect(compact).not.toContain('line 1');
+
+    const frame = at(width, <ToolCard verbose tool={tool} />);
+    expect(frame).toContain('╭');
+    expect(frame).toContain('╰');
+    expect(frame).toContain('│ line 1 ');
+    expect(frame).toContain('line 60');
+    expect(frame).not.toContain('line 61');
+    expect(frame).toContain('10 more lines');
+    for (const line of frame.split('\n')) expect(line.length).toBeLessThanOrEqual(width);
   });
 
   it('shows denied tools with the reason', () => {

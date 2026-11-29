@@ -58,25 +58,38 @@ export function summarizeTool(
 ): ToolSummary {
   const str = (v: unknown) =>
     typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v);
+  const where = (p: unknown) => (p && p !== '.' ? ` in ${shortPath(str(p), cwd)}` : '');
   switch (name) {
     case 'read_file': {
-      const range = input.offset ? ` (from line ${str(input.offset)})` : '';
+      const from = Number(input.offset) || 0;
+      const count = Number(input.limit) || 0;
+      const range =
+        from && count ? ` (lines ${from}–${from + count - 1})` : from ? ` (from line ${from})` : '';
       return { verb: 'Read', target: shortPath(str(input.path), cwd) + range };
     }
     case 'write_file':
       return { verb: 'Write', target: shortPath(str(input.path), cwd) };
     case 'edit_file':
-    case 'multi_edit':
       return { verb: 'Edit', target: shortPath(str(input.path), cwd) };
+    case 'multi_edit': {
+      const n = Array.isArray(input.edits) ? input.edits.length : 0;
+      return {
+        verb: 'Edit',
+        target: shortPath(str(input.path), cwd) + (n > 1 ? ` (${n} edits)` : ''),
+      };
+    }
     case 'list_dir':
       return { verb: 'List', target: shortPath(str(input.path ?? '.'), cwd) || '.' };
     case 'glob':
-      return { verb: 'Find', target: str(input.pattern) };
-    case 'grep':
-      return {
-        verb: 'Search',
-        target: `/${str(input.pattern)}/${input.path ? ` in ${shortPath(str(input.path), cwd)}` : ''}`,
-      };
+      return { verb: 'Find', target: str(input.pattern) + where(input.path) };
+    case 'grep': {
+      const filter = input.glob
+        ? ` (${str(input.glob)})`
+        : input.type
+          ? ` (${str(input.type)})`
+          : '';
+      return { verb: 'Search', target: `/${str(input.pattern)}/${where(input.path)}${filter}` };
+    }
     case 'shell':
       return {
         verb: input.run_in_background ? 'Start' : 'Run',
@@ -93,6 +106,17 @@ export function summarizeTool(
     case 'web_search':
     case 'wikipedia_search':
       return { verb: 'Search web', target: str(input.query) };
+    case 'semantic_search':
+      return { verb: 'Search code', target: `"${str(input.query)}"` };
+    case 'repo_map':
+      return { verb: 'Map', target: input.path ? shortPath(str(input.path), cwd) : 'repository' };
+    case 'task':
+      return {
+        verb: 'Delegate',
+        target: `${input.agent ? `${str(input.agent)}: ` : ''}${str(input.description ?? input.prompt)}`,
+      };
+    case 'skill':
+      return { verb: 'Use skill', target: str(input.name) };
     case 'memory_add':
       return { verb: 'Remember', target: str(input.content) };
     case 'memory_search':
@@ -102,9 +126,12 @@ export function summarizeTool(
     case 'memory_delete':
       return { verb: 'Forget', target: str(input.id) };
     default: {
-      const label = name.startsWith('mcp-') ? name.replace(/^mcp-/, 'MCP ') : name;
-      const first = Object.values(input).find(v => typeof v === 'string') as string | undefined;
-      return { verb: label, target: first ?? '' };
+      const mcp = name.match(/^mcp__(.+?)__(.+)$/);
+      const label = mcp ? `${mcp[1]} › ${mcp[2]}` : name.replace(/^mcp-/, 'MCP ');
+      const first = Object.values(input).find(v => typeof v === 'string' && v) as
+        | string
+        | undefined;
+      return { verb: label, target: first ? first.replace(/\s+/g, ' ').trim() : '' };
     }
   }
 }

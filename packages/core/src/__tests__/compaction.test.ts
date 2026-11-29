@@ -62,6 +62,35 @@ describe('Agent compaction and session hooks', () => {
     expect(last.some(m => m.role === 'tool' && m.content.startsWith('[Earlier output of'))).toBe(true);
   });
 
+  it('does not summarize on every step when the current turn is what is large', async () => {
+    const read = makeTool('file-read', 'read', () => big(5000));
+    const steps = Array.from({ length: 5 }, (_, i) => [call('file-read', { path: `f${i}` }), done()]);
+    const provider = new MockProvider(
+      [
+        [text('hello'), done()],
+        [text('fine'), done()],
+        [text('sure'), done()],
+        ...steps,
+        [text('answer'), done()],
+      ],
+      undefined,
+      4096
+    );
+    const { agent } = makeAgent(provider, [read]);
+
+    // Short earlier turns: there is something older to summarize, but too little to help.
+    await collect(agent.run('hi'));
+    await collect(agent.run('how are you'));
+    await collect(agent.run('ok'));
+    const events = await collect(agent.run('read five files'));
+
+    const summaryCalls = provider.requests.filter(r =>
+      r.messages.some(m => m.content.includes('Summarize the conversation below'))
+    );
+    expect(summaryCalls).toHaveLength(0);
+    expect(events.at(-1)).toMatchObject({ type: 'done', reason: 'complete' });
+  });
+
   it('summarizes older turns on demand and keeps recent ones', async () => {
     const provider = new MockProvider([
       [text(`first answer ${big(3000)}`), done()],

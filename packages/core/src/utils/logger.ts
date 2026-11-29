@@ -51,7 +51,9 @@ export function redact(value: unknown, depth = 0): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(value)) {
-      out[key] = SECRET_KEY.test(key) && v ? '[REDACTED]' : redact(v, depth + 1);
+      // Numbers and booleans are never secrets (e.g. promptTokens, maxTokens).
+      const secret = SECRET_KEY.test(key) && v && typeof v !== 'number' && typeof v !== 'boolean';
+      out[key] = secret ? '[REDACTED]' : redact(v, depth + 1);
     }
     return out;
   }

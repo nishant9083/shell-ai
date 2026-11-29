@@ -45,6 +45,7 @@ A rewrite of the agent, tools and terminal UI. See `docs/V2_UPGRADE_PLAN.md` for
 
 ### Fixed
 - The agent forgot the conversation after about two turns. `/model` had no effect. The context window was 4k. The prompt cursor jumped when typing fast, and the prompt stuck to the top of the screen (#3). Ctrl+Shift+C quit the app (#2).
+- Automatic compaction no longer re-runs a summary on every step when it cannot shrink the conversation. Token counts are no longer hidden in logs and `/trace`. The light theme no longer hides text on dark terminals.
 
 ## [1.1.1] - 2025-09-01
 
