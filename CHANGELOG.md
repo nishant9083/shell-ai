@@ -35,7 +35,7 @@ A rewrite of the agent, tools and terminal UI. See the [documentation](docs/READ
   - Hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
   - Subagents and skills.
 - **Logging and setup:** structured JSONL logs with secret redaction, live config reload, and first-run model download.
-- **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`). First result: qwen3.5:9b passes 8 of 10.
+- **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`). qwen3.5:9b passes all 9 runnable tasks (the Python task needs Python installed).
 - **Documentation:** new guides in `docs/` (getting started, usage, tools and permissions, configuration, extending, troubleshooting, architecture); README, CONTRIBUTING, TESTING and SECURITY rewritten for 2.0.
 
 ### Changed
