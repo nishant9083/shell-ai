@@ -3,7 +3,8 @@ import { randomUUID } from 'crypto';
 import { Command } from 'commander';
 import { ConfigManager, MCPManager, PERMISSION_MODES, logger, toolRegistry } from '@shell-ai/core';
 
-import { InteractiveChat } from './agent-chat.js';
+import { startTui } from '../tui/index.js';
+
 import { AgentAdapter } from './agent-adapter.js';
 import { OUTPUT_FORMATS, buildPrompt, readStdin, runHeadless } from './headless.js';
 
@@ -27,6 +28,8 @@ export async function main(): Promise<void> {
       .option('-t, --temperature <temp>', 'Set temperature (0-2)', parseFloat)
       .option('--max-tokens <tokens>', 'Set max tokens', parseInt)
       .option('--mode <mode>', `Permission mode: ${PERMISSION_MODES.join(', ')}`)
+      .option('--theme <name>', 'Color theme: dark, light, high-contrast, mono')
+      .option('--ascii', 'Use plain ASCII symbols (for terminals without Unicode)')
       .option('-c, --continue', 'Continue the most recent session in this project')
       .option('-r, --resume <id>', 'Resume a saved session by id (see /sessions)')
       .option('--append-system-prompt <text>', 'Append text to the system prompt for this session')
@@ -125,18 +128,27 @@ export async function main(): Promise<void> {
       const mcpTools = mcpManager.getTools();
       toolRegistry.registerMultiple(mcpTools);
 
-      const chat = new InteractiveChat({
-        configManager,
-        mcpManager,
-        resume,
-        appendSystemPrompt: options.appendSystemPrompt,
-      });
-
+      if (!process.stdin.isTTY) {
+        console.error(
+          'The interactive UI needs a terminal. Use -p "<prompt>" for non-interactive use.'
+        );
+        process.exitCode = 1;
+        return;
+      }
       if (process.stdout.isTTY) {
         process.stdout.write('\x1B]0;Shell AI\x07');
         process.once('exit', () => process.stdout.write('\x1B]0;\x07'));
       }
-      await chat.start();
+      await startTui({
+        configManager,
+        mcpManager,
+        version,
+        resume,
+        appendSystemPrompt: options.appendSystemPrompt,
+        theme: options.theme,
+        ascii: options.ascii,
+      });
+      process.exit(0);
     }
 
     await program.parseAsync(process.argv);

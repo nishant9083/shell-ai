@@ -8,7 +8,8 @@ import {
   agentCommandEnv,
   createCoreTools,
   createSessionTempDir,
-  AgentCallbacks,
+  ApprovalRequest,
+  ApprovalResponse,
   AgentEvent,
   AgentTool,
   ConfigManager,
@@ -51,9 +52,8 @@ export interface UsageSnapshot {
 }
 
 /**
- * Runs the core Agent with prompts, memory and sessions wired in, and translates its
- * event stream into the callbacks the current UI understands. The Phase 4 UI consumes
- * AgentEvents directly and replaces the callback bridge.
+ * Runs the core Agent with prompts, memory, sessions, tools and the scratch directory
+ * wired in. The TUI and headless mode both drive it.
  */
 export class AgentAdapter {
   private configManager: ConfigManager;
@@ -67,7 +67,10 @@ export class AgentAdapter {
   private profile: PromptProfile = 'standard';
   private appendSystemPrompt?: string;
   private controller: AbortController | null = null;
-  private callbacks: AgentCallbacks | null = null;
+  /** Decides tool approvals; denies by default (headless). The TUI replaces it. */
+  private approvalHandler: (request: ApprovalRequest) => Promise<ApprovalResponse> = async () => ({
+    decision: 'deny',
+  });
   private lastUsage: UsageSnapshot | null = null;
   private resumedMessages = 0;
   private coreTools: AgentTool[];
@@ -108,10 +111,7 @@ export class AgentAdapter {
       prepareUserMessage: input => withTurnContext(input, formatFacts(this.facts.relevant(input))),
       onTurnComplete: messages => this.session.append(messages),
       onHistoryReplaced: history => this.session.reset(history),
-      requestApproval: async request => {
-        const approved = (await this.callbacks?.onConfirmation(request.description)) ?? false;
-        return approved ? { decision: 'allow_once' } : { decision: 'deny' };
-      },
+      requestApproval: request => this.approvalHandler(request),
     });
 
     if (opened.messages.length > 0) {
@@ -146,6 +146,16 @@ export class AgentAdapter {
       .filter(tool => enabled.has(tool.name) || tool.name.startsWith('mcp-'))
       .map(tool => fromLangChainTool(tool));
     return [...this.coreTools.filter(t => enabled.has(t.name)), ...legacy];
+  }
+
+  /** Record that the model has seen a file (it was attached with @), so it may edit it. */
+  markFileRead(file: string): void {
+    this.services.files.record(file);
+  }
+
+  /** Set who answers approval requests (the interactive UI). */
+  setApprovalHandler(handler: (request: ApprovalRequest) => Promise<ApprovalResponse>): void {
+    this.approvalHandler = handler;
   }
 
   getTempDir(): string {
@@ -318,106 +328,42 @@ export class AgentAdapter {
     }
   }
 
-  async processUserInput(input: string, callbacks: AgentCallbacks): Promise<void> {
-    this.callbacks = callbacks;
+  /** Stream one turn's events. Builds the system prompt first. */
+  async *run(input: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     this.controller = new AbortController();
+    const onAbort = () => this.controller?.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      callbacks.onThinking('Analyzing your request...');
       await this.refreshPrompt();
       for await (const event of this.agent.run(input, this.controller.signal)) {
-        this.handleEvent(event, callbacks);
+        if (event.type === 'usage') {
+          this.lastUsage = {
+            contextUsed: event.contextUsed,
+            contextWindow: event.contextWindow,
+            tokensPerSecond: event.usage.tokensPerSecond,
+          };
+        }
+        yield event;
       }
-    } catch (error) {
-      callbacks.onError(error instanceof Error ? error.message : 'Unknown error');
     } finally {
-      this.callbacks = null;
+      signal?.removeEventListener('abort', onAbort);
       this.controller = null;
     }
   }
 
-  private handleEvent(event: AgentEvent, callbacks: AgentCallbacks): void {
-    switch (event.type) {
-      case 'thinking_delta':
-        callbacks.onThinking('Thinking...');
-        break;
-      case 'text_delta':
-        callbacks.onThinking('Writing...');
-        break;
-      case 'assistant_message':
-        callbacks.onResponse({
-          role: 'assistant',
-          content: event.text,
-          timestamp: new Date(),
-          display: true,
-        });
-        break;
-      case 'tool_start':
-        callbacks.onToolCall(event.name, event.input);
-        callbacks.onThinking(`Running ${event.name}...`);
-        break;
-      case 'tool_end':
-        callbacks.onResponse({
-          role: 'tool',
-          content: '',
-          toolCall: { tool: event.name, status: event.result.ok, result: event.result.content },
-          timestamp: new Date(),
-          display: true,
-        });
-        callbacks.onThinking('Processing results...');
-        break;
-      case 'tool_output': {
-        const last = event.text.trim().split(/\r?\n/).pop();
-        if (last) callbacks.onThinking(`${event.name}: ${last.slice(0, 80)}`);
-        break;
-      }
-      case 'todos':
-        callbacks.onResponse({
-          role: 'system',
-          content: `Plan:\n${event.items
-            .map(
-              i =>
-                `${i.status === 'completed' ? '[x]' : i.status === 'in_progress' ? '[~]' : '[ ]'} ${i.content}`
-            )
-            .join('\n')}`,
-          timestamp: new Date(),
-          display: true,
-        });
-        break;
-      case 'tool_denied':
-        callbacks.onResponse({
-          role: 'tool',
-          content: '',
-          toolCall: { tool: event.name, status: false, result: event.reason },
-          timestamp: new Date(),
-          display: true,
-        });
-        break;
-      case 'compaction':
-        callbacks.onResponse({
-          role: 'system',
-          content:
-            event.method === 'summary'
-              ? `Summarized earlier conversation to free up context (~${event.beforeTokens} → ~${event.afterTokens} tokens).`
-              : `Removed old tool outputs to free up context (~${event.beforeTokens} → ~${event.afterTokens} tokens).`,
-          timestamp: new Date(),
-          display: true,
-        });
-        break;
-      case 'usage':
-        this.lastUsage = {
-          contextUsed: event.contextUsed,
-          contextWindow: event.contextWindow,
-          tokensPerSecond: event.usage.tokensPerSecond,
-        };
-        break;
-      case 'status':
-        callbacks.onThinking(event.message);
-        break;
-      case 'error':
-        callbacks.onError(event.error.toDisplayString());
-        break;
-      default:
-        break;
-    }
+  /** Run a command the user typed after "!" (it is not sent to the model). */
+  async runUserCommand(
+    command: string,
+    signal: AbortSignal,
+    onOutput: (text: string) => void
+  ): Promise<{ exitCode: number | null; output: string; durationMs: number; timedOut: boolean }> {
+    const shell = this.services.shells.getShell();
+    if (!shell) throw new Error('No shell available');
+    return this.services.shells.run(shell, command, {
+      cwd: process.cwd(),
+      timeoutMs: 10 * 60_000,
+      signal,
+      onOutput,
+    });
   }
 }

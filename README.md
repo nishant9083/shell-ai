@@ -76,6 +76,12 @@ shell-ai --model mistral
 | `-m, --model <model>`      | Specify the Ollama model.       |
 | `-t, --temperature <temp>` | Set the model's temperature.    |
 | `-s, --system <prompt>`    | Provide a custom system prompt. |
+| `--mode <mode>`            | Permission mode: `default`, `acceptEdits`, `plan`, `bypass`. |
+| `-c, --continue` / `-r, --resume <id>` | Continue the last session, or a specific one. |
+| `-p, --print <prompt>`     | Run one prompt non-interactively (`--output-format text\|json\|stream-json`). |
+| `--allowed-tools <rules…>` | Allow matching tool calls without asking, e.g. `"shell(npm test*)"`. |
+| `--theme <name>`           | `dark`, `light`, `high-contrast` or `mono` (also honors `NO_COLOR`). |
+| `--ascii`                  | Plain ASCII symbols for terminals without Unicode. |
 | `-h, --help`               | Show help.                      |
 
 ## Interaction Modes
@@ -93,15 +99,21 @@ $ shell-ai
 ```
 
 ### Slash Commands
-Inside the interactive chat, you can use slash commands for specific actions:
+Type `/` to open the command palette. Main commands: `/help`, `/model`, `/mode`, `/plan`, `/undo`, `/compact`, `/context`, `/memory`, `/init`, `/sessions`, `/resume`, `/jobs`, `/mcp`, `/info`, `/logs`, `/clear`, `/exit`.
 
-| Command  | Description                             |
-| -------- | --------------------------------------- |
-| `/help`  | Show available commands and tools.      |
-| `/model` | Switch between available Ollama models. |
-| `/info`  | Display statistics about the agent.     |
-| `/clear` | Clear the current conversation history. |
-| `/exit`  | End the current session.                |
+### Keyboard
+| Keys | Action |
+| --- | --- |
+| Enter | Send (while the agent works, your message is queued) |
+| Ctrl+J, Alt+Enter, or a trailing `\` | New line |
+| ↑ / ↓ | Prompt history |
+| Home / End, Ctrl+A / Ctrl+E | Start / end of line |
+| Alt+← / Alt+→, Ctrl+W, Ctrl+U / Ctrl+K, Ctrl+Y | Word moves, delete word, delete to start/end, paste back |
+| Esc | Interrupt the agent (or close the palette) |
+| Ctrl+C | Interrupt or clear the prompt; press twice to quit |
+| Shift+Tab | Cycle permission mode (default → accept edits → plan) |
+| Ctrl+T / Ctrl+O | Show thinking / full tool output |
+| `@path`, `!command`, `# note` | Attach a file, run a command yourself, add a note to AGENTS.md |
 
 
 ## Available Tools
