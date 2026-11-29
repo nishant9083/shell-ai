@@ -165,6 +165,12 @@ export class PermissionEngine {
     (kind === 'allow' ? this.allow : this.deny).push(parseRule(rule));
   }
 
+  /** Replace the configured allow/deny rules (e.g. after the config file changed). */
+  setRules(rules: { allow?: string[]; deny?: string[] }): void {
+    this.allow = (rules.allow ?? []).map(parseRule);
+    this.deny = (rules.deny ?? []).map(parseRule);
+  }
+
   /** Remove a rule from any list. Returns true if one was removed. */
   removeRule(rule: string): boolean {
     const target = formatRule(parseRule(rule));

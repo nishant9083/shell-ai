@@ -37,6 +37,31 @@ export class FileStateTracker {
   }
 
   /**
+   * Files the agent has read whose content changed on disk since (e.g. edited by the user
+   * or a formatter). Each change is reported once; the agent then needs to re-read them.
+   */
+  changedSinceRead(): string[] {
+    const changed: string[] = [];
+    for (const [key, state] of this.seen) {
+      try {
+        const stat = fs.statSync(key);
+        if (stat.mtimeMs === state.mtimeMs) continue;
+        const hash = FileStateTracker.hash(fs.readFileSync(key));
+        if (hash === state.hash) {
+          state.mtimeMs = stat.mtimeMs;
+          continue;
+        }
+        changed.push(key);
+        this.seen.delete(key);
+      } catch {
+        changed.push(key);
+        this.seen.delete(key);
+      }
+    }
+    return changed;
+  }
+
+  /**
    * Check that an existing file may be modified. Returns an error message for the model,
    * or undefined when it is safe.
    */

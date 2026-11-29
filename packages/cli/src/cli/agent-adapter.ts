@@ -2,6 +2,7 @@ import * as path from 'path';
 
 import {
   Agent,
+  AppConfig,
   CoreToolServices,
   SemanticIndex,
   createSemanticSearchTool,
@@ -107,6 +108,8 @@ export class AgentAdapter {
   private tempDir: string;
   private mcpManager?: MCPManager;
   private hooks: HookRunner;
+  private unwatchConfig?: () => void;
+  private configListeners = new Set<(changed: (keyof AppConfig)[], config: AppConfig) => void>();
 
   constructor(props: AgentAdapterProps) {
     this.configManager = props.configManager;
@@ -193,12 +196,17 @@ export class AgentAdapter {
       think: config.think ?? true,
       compactionModel: config.models?.fast,
       hooks: this.hooks,
-      prepareUserMessage: input => withTurnContext(input, formatFacts(this.facts.relevant(input))),
+      prepareUserMessage: input => this.prepareMessage(input),
       onTurnComplete: messages => this.session.append(messages),
       onHistoryReplaced: history => this.session.reset(history),
       requestApproval: request => this.approvalHandler(request),
     });
     this.agent.setTools(this.getEnabledTools());
+
+    // Apply edits to the config file without a restart.
+    this.unwatchConfig = this.configManager.watch((changed, next) =>
+      this.applyConfigChange(changed, next)
+    );
 
     // Servers can add or remove tools at runtime (MCP list_changed).
     this.mcpManager?.onChange(() => this.refreshTools());
@@ -242,6 +250,19 @@ export class AgentAdapter {
         !compactSkip.has(t.name)
     );
     return [...core, ...legacy.filter(t => !compactSkip.has(t.name)), ...mcp];
+  }
+
+  /** Attach relevant memories, and note files that changed outside the agent's control. */
+  private prepareMessage(input: string): string {
+    let message = withTurnContext(input, formatFacts(this.facts.relevant(input)));
+    const changed = this.services.files.changedSinceRead();
+    if (changed.length) {
+      const list = changed.map(f => `- ${f}`).join('\n');
+      message +=
+        '\n\n<system-reminder>\nThese files changed since you last read them (edited by the user or another program). ' +
+        `Read them again before relying on or editing their content:\n${list}\n</system-reminder>`;
+    }
+    return message;
   }
 
   /** Repository map for the prompt, sized for the model (computed once per session). */
@@ -307,7 +328,39 @@ export class AgentAdapter {
 
   /** Stop background jobs (call on exit). */
   shutdown(): Promise<void> {
+    this.unwatchConfig?.();
     return this.services.shells.killAll();
+  }
+
+  /** Be told about config changes (e.g. the TUI updates its theme). */
+  onConfigChange(listener: (changed: (keyof AppConfig)[], config: AppConfig) => void): () => void {
+    this.configListeners.add(listener);
+    return () => this.configListeners.delete(listener);
+  }
+
+  private applyConfigChange(changed: (keyof AppConfig)[], next: AppConfig): void {
+    const has = (k: keyof AppConfig) => changed.includes(k);
+    if (has('temperature') || has('maxTokens') || has('contextWindow') || has('think')) {
+      this.applySettings({
+        temperature: next.temperature,
+        maxTokens: next.maxTokens,
+        contextWindow: next.contextWindow,
+        think: next.think ?? true,
+      });
+    }
+    if (has('permissions')) {
+      this.agent.permissions.setRules({
+        allow: next.permissions?.allow,
+        deny: next.permissions?.deny,
+      });
+      if (next.permissions?.mode) this.agent.permissions.setMode(next.permissions.mode);
+    }
+    if (has('hooks')) this.reloadHooks();
+    if (has('enabledTools')) this.refreshTools();
+    if (has('currentModel') && next.currentModel && next.currentModel !== this.agent.getModel()) {
+      void this.setModel(next.currentModel);
+    }
+    this.configListeners.forEach(l => l(changed, next));
   }
 
   getMode(): PermissionMode {

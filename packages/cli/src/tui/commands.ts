@@ -140,6 +140,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'doctor', description: 'Check the model server, model, shells and tools', slow: true },
   { name: 'info', description: 'Model, server, paths and session' },
   { name: 'logs', description: 'Log viewer' },
+  { name: 'trace', description: 'Timing of model and tool calls in recent turns' },
   { name: 'prompt', description: 'Show the system prompt' },
   { name: 'thinking', description: 'Show or hide model thinking (Ctrl+T)' },
   { name: 'verbose', description: 'Show full tool output (Ctrl+O)' },
@@ -583,6 +584,8 @@ export async function runCommand(input: string, ctx: CommandContext): Promise<Co
       return { kind: 'prompt', prompt: INIT_PROMPT };
     case 'logs':
       return { kind: 'screen', screen: 'logs' };
+    case 'trace':
+      return { kind: 'text', markdown: true, text: traceText(logger.getLogs()) };
     case 'thinking':
       return { kind: 'toggle', setting: 'thinking' };
     case 'verbose':
@@ -1010,6 +1013,45 @@ export function dynamicCommands(mcpManager?: MCPManager): CommandSpec[] {
     description: `${p.prompt.description ?? p.prompt.name} (MCP ${p.server})`,
   }));
   return [...custom, ...prompts];
+}
+
+/** Timeline of the last turns from the agent's structured log entries. */
+export function traceText(
+  logs: { message: string; source?: string; details?: any }[],
+  turns = 3
+): string {
+  const entries = logs.filter(
+    l => l.source === 'agent' && (l.message === 'Model call' || l.message === 'Tool call')
+  );
+  if (entries.length === 0) return 'No turns recorded yet in this session.';
+  const order: string[] = [];
+  const byTurn = new Map<string, typeof entries>();
+  for (const e of entries) {
+    const id = String(e.details?.turnId ?? '?');
+    if (!byTurn.has(id)) {
+      byTurn.set(id, []);
+      order.push(id);
+    }
+    byTurn.get(id)!.push(e);
+  }
+  const sections = order.slice(-turns).map(id => {
+    const items = byTurn.get(id)!;
+    let modelMs = 0;
+    let toolMs = 0;
+    const lines = items.map(e => {
+      const d = e.details ?? {};
+      if (e.message === 'Model call') {
+        modelMs += d.ms ?? 0;
+        const tps = d.tokensPerSecond ? `, ${Number(d.tokensPerSecond).toFixed(0)} tok/s` : '';
+        const calls = d.toolCalls?.length ? ` → ${d.toolCalls.join(', ')}` : '';
+        return `- model ${((d.ms ?? 0) / 1000).toFixed(1)}s (${d.promptTokens ?? '?'} in / ${d.completionTokens ?? '?'} out${tps})${calls}`;
+      }
+      toolMs += d.ms ?? 0;
+      return `- ${d.ok ? '✓' : '✗'} ${d.tool} ${((d.ms ?? 0) / 1000).toFixed(1)}s${d.error ? ` — ${String(d.error).slice(0, 60)}` : ''}`;
+    });
+    return `**Turn ${id}**: model ${(modelMs / 1000).toFixed(1)}s, tools ${(toolMs / 1000).toFixed(1)}s\n${lines.join('\n')}`;
+  });
+  return sections.join('\n\n');
 }
 
 /** "# note" → append to AGENTS.md. */

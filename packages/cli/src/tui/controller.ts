@@ -202,6 +202,16 @@ export class TuiController {
       themeName: options.theme ?? options.configManager.getConfig().theme ?? 'dark',
     };
     adapter.setApprovalHandler(request => this.requestApproval(request));
+    // Edits to the config file apply live; reflect the visible ones.
+    adapter.onConfigChange?.((changed, next) => {
+      const patch: Partial<ViewState> = {};
+      if (changed.includes('theme') && next.theme) patch.themeName = next.theme;
+      if (changed.includes('currentModel')) patch.model = next.currentModel;
+      if (changed.includes('permissions')) patch.mode = adapter.getMode();
+      this.set(patch);
+      if (patch.themeName) this.redraw();
+      this.notice(`Reloaded settings from the config file (${changed.join(', ')}).`, 'info');
+    });
 
     // A resumed session shows its earlier conversation.
     const resumed = adapter.getResumedMessageCount();

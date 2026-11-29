@@ -251,6 +251,50 @@ export class ConfigManager {
     return this.configPath;
   }
 
+  /**
+   * Re-read the config file and apply it. Returns the keys that changed (empty when the
+   * file matches what is loaded, e.g. after our own writes).
+   */
+  reloadFromDisk(): (keyof AppConfig)[] {
+    let raw: Partial<AppConfig>;
+    try {
+      if (!fs.existsSync(this.configPath)) return [];
+      raw = fs.readJsonSync(this.configPath) as Partial<AppConfig>;
+    } catch (error) {
+      logger.warn(`Ignoring ${this.configPath}: it is not valid JSON`, 'config', error);
+      return [];
+    }
+    const next = stripDefaults(raw, this.defaults);
+    const before = this.config;
+    if (isEqual(next, this.userConfig)) return [];
+    this.userConfig = next;
+    this.config = this.compose();
+    const keys = new Set([...Object.keys(before), ...Object.keys(this.config)]) as Set<
+      keyof AppConfig
+    >;
+    return [...keys].filter(k => !isEqual(before[k], this.config[k]));
+  }
+
+  /**
+   * Watch the config file and call `onChange` with the changed keys when it is edited.
+   * Returns a function that stops watching.
+   */
+  watch(
+    onChange: (changed: (keyof AppConfig)[], config: AppConfig) => void,
+    intervalMs = 1000
+  ): () => void {
+    const listener = () => {
+      const changed = this.reloadFromDisk();
+      if (changed.length) {
+        logger.info(`Reloaded ${this.configPath}`, 'config', { changed });
+        onChange(changed, this.getConfig());
+      }
+    };
+    // watchFile (polling) works the same on every platform and survives atomic renames.
+    fs.watchFile(this.configPath, { interval: intervalMs, persistent: false }, listener);
+    return () => fs.unwatchFile(this.configPath, listener);
+  }
+
   validateConfig(): { valid: boolean; errors: string[] } {
     const errors: string[] = [];
 

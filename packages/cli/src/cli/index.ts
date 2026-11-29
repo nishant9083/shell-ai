@@ -34,6 +34,9 @@ export async function main(): Promise<void> {
       .option('-r, --resume <id>', 'Resume a saved session by id (see /sessions)')
       .option('--append-system-prompt <text>', 'Append text to the system prompt for this session')
       .option('-p, --print <prompt>', 'Run one prompt non-interactively and print the result')
+      .option('--max-turns <n>', 'With --print: stop after this many model calls', (v: string) =>
+        parseInt(v, 10)
+      )
       .option(
         '--output-format <format>',
         `Output for --print: ${OUTPUT_FORMATS.join(', ')}`,
@@ -113,6 +116,7 @@ export async function main(): Promise<void> {
           appendSystemPrompt: options.appendSystemPrompt,
         });
         await adapter.getSystemPrompt(); // build the prompt before running the agent directly
+        if (options.maxTurns) adapter.getAgent().updateOptions({ maxSteps: options.maxTurns });
         const controller = new AbortController();
         process.removeAllListeners('SIGINT');
         process.once('SIGINT', () => controller.abort());

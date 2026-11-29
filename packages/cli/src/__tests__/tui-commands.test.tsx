@@ -199,6 +199,21 @@ describe('command helpers', () => {
     expect(md).toContain('glob result');
   });
 
+  it('builds a per-turn timeline from log entries', async () => {
+    const { traceText } = await import('../tui/commands.js');
+    const logs = [
+      { message: 'Model call', source: 'agent', details: { turnId: 't1', ms: 2000, promptTokens: 900, completionTokens: 40, tokensPerSecond: 31, toolCalls: ['read_file'] } },
+      { message: 'Tool call', source: 'agent', details: { turnId: 't1', tool: 'read_file', ok: true, ms: 12 } },
+      { message: 'Model call', source: 'agent', details: { turnId: 't1', ms: 1500, promptTokens: 1000, completionTokens: 30 } },
+      { message: 'Session started', source: 'cli' },
+    ];
+    const text = traceText(logs);
+    expect(text).toContain('**Turn t1**: model 3.5s, tools 0.0s');
+    expect(text).toContain('- model 2.0s (900 in / 40 out, 31 tok/s) → read_file');
+    expect(text).toContain('- ✓ read_file 0.0s');
+    expect(traceText([])).toContain('No turns');
+  });
+
   it('resolves aliases', () => {
     expect(findCommand('quit')?.name).toBe('exit');
     expect(findCommand('reset')?.name).toBe('new');

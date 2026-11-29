@@ -176,7 +176,10 @@ export class Agent {
 
   updateOptions(
     updates: Partial<
-      Pick<AgentOptions, 'contextWindow' | 'maxTokens' | 'temperature' | 'think' | 'systemPrompt'>
+      Pick<
+        AgentOptions,
+        'contextWindow' | 'maxTokens' | 'temperature' | 'think' | 'systemPrompt' | 'maxSteps'
+      >
     >
   ): void {
     this.options = { ...this.options, ...updates };

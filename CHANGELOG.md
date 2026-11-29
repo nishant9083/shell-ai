@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 2.0.0
+
+A rewrite of the agent, tools and terminal UI. See `docs/V2_UPGRADE_PLAN.md` for the full plan and progress.
+
+### Security
+- Every tool call is checked by the agent before it runs. In 1.x, parallel tool calls could skip approval, and the model could approve its own calls through an `approved` argument.
+- File writes and edits need approval (with a diff). Destructive commands such as `rm -rf /` are always blocked.
+- Project-level MCP servers and hooks run only after you trust them.
+
+### Added
+- **Agent:** its own agent loop (LangChain/LangGraph removed) with streaming, retries, parallel read-only tools, loop detection and clean cancellation. Repair for broken tool calls from small models (lenient JSON, a text tool protocol for models without native tools, fuzzy tool names, type coercion).
+- **Models:** OpenAI-compatible servers (LM Studio, llama.cpp, vLLM) alongside Ollama. Model capability and context-length detection. Separate `models.fast` (summaries, subagents) and `models.embed` (semantic search).
+- **Permissions:** modes `default`, `acceptEdits`, `plan` and `bypass` (Shift+Tab cycles), allow/deny rules, "allow for this session".
+- **Tools:**
+  - New: `read_file`, `write_file`, `edit_file` (exact match), `multi_edit`, `list_dir`, `glob`, `grep` (ripgrep or built in), `shell` with a choice of shell and background jobs, `todo_write`, `web_fetch`, `repo_map`, `task` (subagents), `skill`, optional `semantic_search`.
+  - Edits are refused for files the agent hasn't read or that changed since.
+- **Undo and scratch space:** checkpoints for every file change, with `/undo`; a per-session scratch folder.
+- **Context and memory:**
+  - Instruction files (`AGENTS.md`, `SHELLAI.md`); saved facts with search (`/memory`).
+  - Automatic conversation compaction (`/compact`, `/context`), and a repository map in the prompt.
+  - Saved sessions (`--continue`, `--resume`, `/resume`).
+- **Terminal UI:** rebuilt. Streaming replies, tool cards with diffs, an approval dialog, a multi-line editor with history and Home/End, command and file palettes, pickers, a status line, themes, ASCII mode, and a log viewer.
+- **Commands:** `/new`, `/clear`, `/model`, `/mode`, `/plan`, `/undo`, `/compact`, `/context`, `/usage`, `/memory`, `/init`, `/sessions`, `/resume`, `/copy`, `/export`, `/tools`, `/permissions`, `/config`, `/theme`, `/doctor`, `/trace`, `/logs`, `/mcp`, `/commands`, `/agents`, `/skills`, `/hooks`, `/jobs`.
+- **Headless mode:** `-p` with `--output-format text|json|stream-json`, `--allowed-tools`, `--mode` and `--max-turns`.
+- **Extensibility:**
+  - MCP in the standard `mcpServers` format, with resources, prompts and `${VAR}` expansion; `shell-ai mcp add|list|get|remove`.
+  - Custom slash commands from Markdown.
+  - Hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
+  - Subagents and skills.
+- **Logging and setup:** structured JSONL logs with secret redaction, live config reload, and first-run model download.
+- **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`).
+
+### Changed
+- Tool names use underscores (`shell`, `read_file`, `memory_add`…). Old names in `enabledTools` are migrated automatically; permission rules written with old names need updating.
+- Only settings you change are saved to `~/.shell-ai/config.json`. Command-line flags apply to the current session only.
+- Ctrl+C interrupts or clears the prompt; press it twice to quit. `/clear` clears the screen, and `/new` starts a new conversation.
+- Startup time dropped from about 1 s to about 0.25 s.
+
+### Fixed
+- The agent forgot the conversation after about two turns. `/model` had no effect. The context window was 4k. The prompt cursor jumped when typing fast, and the prompt stuck to the top of the screen (#3). Ctrl+Shift+C quit the app (#2).
+
 ## [1.1.1] - 2025-09-01
 
 ### Fixed
