@@ -1,6 +1,6 @@
 import { ShellAIError } from '../errors/index.js';
 import { Usage } from '../provider/types.js';
-import { AgentTool, ToolKind, ToolResult } from '../tools/tool.js';
+import { AgentTool, TodoItem, ToolKind, ToolResult } from '../tools/tool.js';
 
 /**
  * Everything the agent does is reported as a stream of events. The interactive UI,
@@ -15,6 +15,10 @@ export type AgentEvent =
   | { type: 'tool_start'; id: string; name: string; kind: ToolKind; input: Record<string, unknown> }
   | { type: 'tool_end'; id: string; name: string; result: ToolResult; durationMs: number }
   | { type: 'tool_denied'; id: string; name: string; reason: string }
+  /** Live output from a running tool (e.g. shell stdout/stderr). */
+  | { type: 'tool_output'; id: string; name: string; text: string }
+  /** The agent's checklist changed. */
+  | { type: 'todos'; items: TodoItem[] }
   | { type: 'usage'; usage: Usage; contextUsed: number; contextWindow: number }
   /** The conversation was shrunk to fit the context window. */
   | {

@@ -1,5 +1,13 @@
+import * as path from 'path';
+
 import {
   Agent,
+  CoreToolServices,
+  PermissionMode,
+  ProviderMessage,
+  agentCommandEnv,
+  createCoreTools,
+  createSessionTempDir,
   AgentCallbacks,
   AgentEvent,
   AgentTool,
@@ -62,6 +70,9 @@ export class AgentAdapter {
   private callbacks: AgentCallbacks | null = null;
   private lastUsage: UsageSnapshot | null = null;
   private resumedMessages = 0;
+  private coreTools: AgentTool[];
+  private services: CoreToolServices;
+  private tempDir: string;
 
   constructor(props: AgentAdapterProps) {
     this.configManager = props.configManager;
@@ -70,13 +81,25 @@ export class AgentAdapter {
     this.provider = createProvider(config);
     this.sessions = props.sessionStore ?? new SessionStore();
     this.facts = props.factStore ?? getFactStore();
-    this.env = getEnvironmentInfo();
+
+    // Resolve the session first: its id names the scratch directory and checkpoint file.
+    const opened = this.resolveSession(props.resume, config.currentModel);
+    this.session = opened.session;
+    this.tempDir = createSessionTempDir(this.session.id);
+    this.env = getEnvironmentInfo(process.cwd(), { tempDir: this.tempDir });
+    const core = createCoreTools({
+      shells: this.env.shells ?? [],
+      env: agentCommandEnv(this.tempDir),
+      checkpointFile: path.join(this.sessions.dir, `${this.session.id}.checkpoints.json`),
+    });
+    this.coreTools = core.tools;
+    this.services = core.services;
 
     this.agent = new Agent({
       provider: this.provider,
       model: config.currentModel,
       tools: this.getEnabledTools(),
-      permissions: new PermissionEngine(config.permissions),
+      permissions: new PermissionEngine({ ...config.permissions, trustedDirs: [this.tempDir] }),
       systemPrompt: () => this.systemPrompt,
       contextWindow: config.contextWindow,
       maxTokens: config.maxTokens,
@@ -91,32 +114,94 @@ export class AgentAdapter {
       },
     });
 
-    this.session = this.openSession(props.resume, config.currentModel);
+    if (opened.messages.length > 0) {
+      this.agent.loadHistory(opened.messages);
+      this.resumedMessages = opened.messages.length;
+    }
   }
 
-  private openSession(resume: string | undefined, model: string): Session {
+  private resolveSession(
+    resume: string | undefined,
+    model: string
+  ): { session: Session; messages: ProviderMessage[] } {
     if (resume) {
       const id = resume === 'latest' ? this.sessions.latest()?.id : resume;
       const loaded = id ? this.sessions.load(id) : undefined;
       if (loaded) {
-        this.agent.loadHistory(loaded.messages);
-        this.resumedMessages = loaded.messages.length;
         logger.info(`Resumed session ${loaded.session.id}`, 'session', {
           messages: loaded.messages.length,
         });
-        return loaded.session;
+        return loaded;
       }
       logger.warn(`No session found for "${resume}"; starting a new one`, 'session');
     }
-    return this.sessions.create(model);
+    return { session: this.sessions.create(model), messages: [] };
   }
 
+  /** Built-in tools plus memory, web search and MCP tools, filtered by enabledTools. */
   private getEnabledTools(): AgentTool[] {
-    const config = this.configManager.getConfig();
-    return toolRegistry
+    const enabled = new Set(this.configManager.getConfig().enabledTools);
+    const legacy = toolRegistry
       .list()
-      .filter(tool => config.enabledTools.includes(tool.name) || tool.name.startsWith('mcp-'))
+      .filter(tool => enabled.has(tool.name) || tool.name.startsWith('mcp-'))
       .map(tool => fromLangChainTool(tool));
+    return [...this.coreTools.filter(t => enabled.has(t.name)), ...legacy];
+  }
+
+  getTempDir(): string {
+    return this.tempDir;
+  }
+
+  getEnvironment(): EnvironmentInfo {
+    return this.env;
+  }
+
+  /** Background jobs started by the agent. */
+  listJobs(): { id: string; command: string; running: boolean; exitCode: number | null }[] {
+    return this.services.shells.listJobs().map(j => ({
+      id: j.id,
+      command: j.command,
+      running: j.exitCode === null,
+      exitCode: j.exitCode,
+    }));
+  }
+
+  /** Stop background jobs (call on exit). */
+  shutdown(): Promise<void> {
+    return this.services.shells.killAll();
+  }
+
+  getMode(): PermissionMode {
+    return this.agent.permissions.getMode();
+  }
+
+  setMode(mode: PermissionMode): void {
+    this.agent.permissions.setMode(mode);
+  }
+
+  /**
+   * Undo the last turn's file changes and remove that turn from the conversation.
+   * Returns a description of what was restored.
+   */
+  undo(): string {
+    const result = this.services.checkpoints.undoLast();
+    const input = this.agent.rewindLastTurn();
+    if (!result && input === undefined) return 'Nothing to undo.';
+    const parts: string[] = [];
+    if (result) {
+      if (result.restored.length) parts.push(`Restored: ${result.restored.join(', ')}`);
+      if (result.deleted.length)
+        parts.push(`Deleted (created by the agent): ${result.deleted.join(', ')}`);
+      if (result.failed.length) {
+        parts.push(
+          `Could not restore: ${result.failed.map(f => `${f.path} (${f.error})`).join(', ')}`
+        );
+      }
+    } else {
+      parts.push('No file changes to restore (changes made by shell commands are not tracked).');
+    }
+    if (input !== undefined) parts.push('Removed the last turn from the conversation.');
+    return parts.join('\n');
   }
 
   /** Rebuild the system prompt (cheap; the result is identical unless something changed). */
@@ -202,11 +287,11 @@ export class AgentAdapter {
     });
   }
 
-  /** Forget the conversation and start a new session. */
+  /** Forget the conversation and start a new session (the scratch directory is kept). */
   clearHistory(): void {
     this.agent.clearHistory();
     this.session = this.sessions.create(this.agent.getModel());
-    this.env = getEnvironmentInfo();
+    this.env = getEnvironmentInfo(process.cwd(), { tempDir: this.tempDir });
     this.lastUsage = null;
   }
 
@@ -279,6 +364,24 @@ export class AgentAdapter {
           display: true,
         });
         callbacks.onThinking('Processing results...');
+        break;
+      case 'tool_output': {
+        const last = event.text.trim().split(/\r?\n/).pop();
+        if (last) callbacks.onThinking(`${event.name}: ${last.slice(0, 80)}`);
+        break;
+      }
+      case 'todos':
+        callbacks.onResponse({
+          role: 'system',
+          content: `Plan:\n${event.items
+            .map(
+              i =>
+                `${i.status === 'completed' ? '[x]' : i.status === 'in_progress' ? '[~]' : '[ ]'} ${i.content}`
+            )
+            .join('\n')}`,
+          timestamp: new Date(),
+          display: true,
+        });
         break;
       case 'tool_denied':
         callbacks.onResponse({

@@ -11,15 +11,15 @@ import { Logger, redact, redactString } from '../utils/logger.js';
 
 describe('fromLangChainTool', () => {
   const lc = new DynamicStructuredTool({
-    name: 'file-read',
-    description: 'Read a file',
+    name: 'web_search',
+    description: 'Search the web',
     schema: z.object({ path: z.string().describe('File path'), limit: z.number().default(10) }),
     func: async ({ path: p }) => JSON.stringify({ success: true, data: { content: `body of ${p}` } }),
   });
   const tool = fromLangChainTool(lc);
 
   it('exposes a clean JSON schema and infers the kind', () => {
-    expect(tool.kind).toBe('read');
+    expect(tool.kind).toBe('network');
     expect(tool.parameters).toMatchObject({
       type: 'object',
       properties: { path: { type: 'string', description: 'File path' } },

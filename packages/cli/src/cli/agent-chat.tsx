@@ -51,6 +51,7 @@ export class InteractiveChat {
   }
 
   async start(): Promise<void> {
+    process.once('exit', () => void this.agentProcessor.shutdown());
     const resumed = this.agentProcessor.getResumedMessageCount();
     if (resumed > 0) {
       this.messages.push({
@@ -262,6 +263,7 @@ ${content}
     switch (command.toLowerCase()) {
       case 'quit':
       case 'exit':
+        await this.agentProcessor.shutdown();
         await this.mcpManager.shutdown();
         exit();
         return;
@@ -377,6 +379,48 @@ Older turns are summarized automatically near the limit; run /compact to do it n
         break;
       }
 
+      case 'undo':
+        responseMessage.content = `↶ ${this.agentProcessor.undo()}`;
+        break;
+
+      case 'plan': {
+        const next = this.agentProcessor.getMode() === 'plan' ? 'default' : 'plan';
+        this.agentProcessor.setMode(next);
+        responseMessage.content =
+          next === 'plan'
+            ? '🧭 Plan mode on: the agent can only read and investigate, then proposes a plan. Run /plan again to let it make changes.'
+            : '🛠️ Plan mode off: the agent can make changes again (with your approval).';
+        break;
+      }
+
+      case 'mode': {
+        const modes = ['default', 'acceptEdits', 'plan', 'bypass'] as const;
+        const wanted = args[0] as (typeof modes)[number] | undefined;
+        if (!wanted) {
+          responseMessage.content = `🛡️ Permission mode: ${this.agentProcessor.getMode()}. Options: ${modes.join(', ')}`;
+        } else if (!modes.includes(wanted)) {
+          responseMessage.content = `❌ Unknown mode "${wanted}". Options: ${modes.join(', ')}`;
+        } else {
+          this.agentProcessor.setMode(wanted);
+          responseMessage.content = `🛡️ Permission mode set to ${wanted}.`;
+        }
+        break;
+      }
+
+      case 'jobs': {
+        const jobs = this.agentProcessor.listJobs();
+        responseMessage.content =
+          jobs.length === 0
+            ? '⚙️ No background jobs.'
+            : `⚙️ Background jobs:\n${jobs
+                .map(
+                  j =>
+                    `• ${j.id}  ${j.running ? 'running' : `exited (${j.exitCode})`}  ${j.command}`
+                )
+                .join('\n')}`;
+        break;
+      }
+
       case 'prompt':
         responseMessage.content = `\`\`\`\n${await this.agentProcessor.getSystemPrompt()}\n\`\`\``;
         break;
@@ -446,6 +490,12 @@ CONTEXT & MEMORY:
   # <note>           - Add a note to this project's AGENTS.md
   /init              - Have the agent write an AGENTS.md for this project
   /prompt            - Show the current system prompt
+
+CHANGES & SAFETY:
+  /undo              - Revert the files changed in the last turn and drop that turn
+  /plan              - Toggle plan mode (read-only investigation, then a plan)
+  /mode [mode]       - Show or set the permission mode: default, acceptEdits, plan, bypass
+  /jobs              - List background commands started by the agent
 
 SESSIONS:
   /sessions          - List saved sessions for this project

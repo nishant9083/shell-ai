@@ -113,6 +113,7 @@ export async function main(): Promise<void> {
           format: options.outputFormat,
           signal: controller.signal,
         });
+        await adapter.shutdown();
         await mcpManager.shutdown();
         await logger.close();
         process.exitCode = result.exitCode;

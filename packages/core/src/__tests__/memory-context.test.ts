@@ -144,8 +144,14 @@ describe('prompt builder', () => {
     date: '2026-11-29',
     gitRoot: '/work/app',
     gitBranch: 'main',
+    shells: [
+      { name: 'bash', path: '/bin/bash', label: 'Bash' },
+      { name: 'zsh', path: '/bin/zsh', label: 'Zsh' },
+    ],
+    commands: ['git', 'node'],
+    tempDir: '/tmp/shell-ai/s1',
   };
-  const tools = [makeTool('file-read', 'read'), makeTool('shell-exec', 'exec')];
+  const tools = [makeTool('read_file', 'read'), makeTool('shell', 'exec')];
 
   it('selects a profile from model size and context window', () => {
     expect(parseParameterSize('8.9B')).toBe(8.9);
@@ -158,9 +164,14 @@ describe('prompt builder', () => {
 
   it('only mentions tools that exist and includes the environment', () => {
     const prompt = buildSystemPrompt({ profile: 'standard', tools, env, mode: 'default', instructions: [] });
-    expect(prompt).toContain('Shell commands run in /bin/sh');
-    expect(prompt).not.toContain('memory-add');
-    expect(prompt).not.toContain('web-search');
+    expect(prompt).toContain('Run commands with `shell`');
+    expect(prompt).toContain('- bash: Bash (default)');
+    expect(prompt).toContain('- zsh: Zsh');
+    expect(prompt).toContain('/tmp/shell-ai/s1');
+    expect(prompt).toContain('GIT_TERMINAL_PROMPT=0');
+    expect(prompt).toContain('Available on PATH: git, node.');
+    expect(prompt).not.toContain('memory_add');
+    expect(prompt).not.toContain('web_fetch');
     expect(prompt).toContain('Working directory: /work/app');
     expect(prompt).toContain('branch main');
   });

@@ -25,7 +25,7 @@ export interface WebSearchResponse {
 }
 
 export const WebSearchTool = new DynamicStructuredTool({
-  name: 'web-search',
+  name: 'web_search',
   description: 'Search the web for information using various search engines',
   schema: z.object({
     query: z.string().min(1).describe('The search query'),
@@ -499,7 +499,7 @@ async function fetchPageContent(url: string): Promise<string> {
 }
 
 export const WikipediaSearchTool = new DynamicStructuredTool({
-  name: 'wikipedia-search',
+  name: 'wikipedia_search',
   description: 'Search Wikipedia for information about a topic',
   schema: z.object({
     query: z.string().min(2).max(100).describe('The search query or topic'),

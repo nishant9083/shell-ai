@@ -22,33 +22,37 @@ function preview(text: unknown, prefix = '  '): string {
  */
 export function describeToolCall(toolName: string, input: Record<string, unknown> = {}): string {
   switch (toolName) {
-    case 'shell-exec': {
-      const cwd = input.workingDirectory ? `\n  in ${String(input.workingDirectory)}` : '';
-      return `Run shell command:\n  ${String(input.command ?? '')}${cwd}`;
+    case 'shell': {
+      const where = [
+        input.shell ? `shell: ${String(input.shell)}` : undefined,
+        input.workdir ? `in ${String(input.workdir)}` : undefined,
+        input.run_in_background ? 'in the background' : undefined,
+      ].filter(Boolean);
+      const why = input.description ? `\n  (${String(input.description)})` : '';
+      return `Run command${where.length ? ` (${where.join(', ')})` : ''}:\n  ${String(input.command ?? '')}${why}`;
     }
-    case 'file-write': {
+    case 'write_file': {
       const content = String(input.content ?? '');
       return `Write file ${String(input.path ?? '')} (${content.split('\n').length} lines):\n${preview(content, '+ ')}`;
     }
-    case 'file-edit': {
-      const target = String(input.path ?? '');
-      const op = String(input.operation ?? '');
-      if (op === 'find-replace') {
-        const mode = input.useRegex ? ' (regex)' : '';
-        return `Edit ${target}: replace all occurrences${mode}\n${preview(input.searchPattern, '- ')}\n${preview(input.replaceWith, '+ ')}`;
-      }
-      const start = input.startLine as number | undefined;
-      const end = (input.endLine as number | undefined) ?? start;
-      const range = start !== undefined ? `lines ${start}${end !== start ? `-${end}` : ''}` : '';
-      const body = input.content !== undefined ? `\n${preview(input.content, '+ ')}` : '';
-      return `Edit ${target}: ${op} ${range}${body}`;
+    case 'edit_file': {
+      const all = input.replace_all ? ' (all occurrences)' : '';
+      return `Edit ${String(input.path ?? '')}${all}:\n${preview(input.old_string, '- ')}\n${preview(input.new_string, '+ ')}`;
     }
-    case 'grep-replace': {
-      const where = Array.isArray(input.files)
-        ? (input.files as string[]).join(', ')
-        : `${String(input.directory ?? '')}${input.recursive ? ' (recursive)' : ''}`;
-      return `Search and replace in ${where}\n${preview(input.pattern, '- ')}\n${preview(input.replacement, '+ ')}`;
+    case 'multi_edit': {
+      const edits = Array.isArray(input.edits) ? (input.edits as Record<string, unknown>[]) : [];
+      const body = edits
+        .slice(0, 5)
+        .map(
+          (e, i) =>
+            `  Change ${i + 1}:\n${preview(e.old_string, '  - ')}\n${preview(e.new_string, '  + ')}`
+        )
+        .join('\n');
+      const more = edits.length > 5 ? `\n  … and ${edits.length - 5} more changes` : '';
+      return `Edit ${String(input.path ?? '')} (${edits.length} changes):\n${body}${more}`;
     }
+    case 'web_fetch':
+      return `Fetch ${String(input.url ?? '')}`;
     default:
       return `Call ${toolName} with:\n${preview(input)}`;
   }

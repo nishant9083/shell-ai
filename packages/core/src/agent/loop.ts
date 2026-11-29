@@ -187,6 +187,19 @@ export class Agent {
     this.history = [...messages];
   }
 
+  /**
+   * Remove the most recent turn (from the last user message on), e.g. after /undo.
+   * Returns the user's input for that turn, or undefined if there was none.
+   */
+  rewindLastTurn(): string | undefined {
+    const start = this.history.map(m => m.role).lastIndexOf('user');
+    if (start < 0) return undefined;
+    const removed = this.history[start].content;
+    this.history = this.history.slice(0, start);
+    this.options.onHistoryReplaced?.(this.getHistory());
+    return removed;
+  }
+
   /** Estimated tokens of the current history. */
   estimateHistoryTokens(): number {
     return this.estimator.estimateMessages(this.history);
@@ -575,7 +588,7 @@ export class Agent {
   ): AsyncGenerator<AgentEvent, { messages: ProviderMessage[]; loopDetected: boolean }> {
     const prepared = calls.map(call => this.prepare(call));
     const results = new Map<string, ToolResult>();
-    const ctx = { signal, cwd: this.options.cwd?.() ?? process.cwd() };
+    const ctx = { signal, cwd: this.options.cwd?.() ?? process.cwd(), turnId };
 
     // Consecutive read-only calls run in parallel; anything else runs alone, in order.
     const batches: PreparedCall[][] = [];
@@ -650,12 +663,27 @@ export class Agent {
           input: r.input,
         };
       }
-      const outputs = await Promise.all(
+      // Tools report live updates through ctx.emit; relay them as events while they run.
+      const pending: AgentEvent[] = [];
+      let wake: (() => void) | null = null;
+      const push = (event: AgentEvent) => {
+        pending.push(event);
+        wake?.();
+      };
+      const all = Promise.all(
         runnable.map(async r => {
           const started = Date.now();
           let result: ToolResult;
           try {
-            result = await r.tool.run(r.input, ctx);
+            result = await r.tool.run(r.input, {
+              ...ctx,
+              emit: update =>
+                push(
+                  update.type === 'output'
+                    ? { type: 'tool_output', id: r.call.id, name: r.tool.name, text: update.text }
+                    : { type: 'todos', items: update.items }
+                ),
+            });
           } catch (error) {
             if (signal.aborted) throw new UserAbortError();
             result = errorResult(error instanceof Error ? error.message : String(error));
@@ -663,6 +691,29 @@ export class Agent {
           return { r, result, durationMs: Date.now() - started };
         })
       );
+      let settled = false;
+      const finished = all.then(
+        () => {
+          settled = true;
+          wake?.();
+        },
+        () => {
+          settled = true;
+          wake?.();
+        }
+      );
+      while (!settled || pending.length > 0) {
+        if (pending.length > 0) {
+          yield pending.shift()!;
+          continue;
+        }
+        await new Promise<void>(resolve => {
+          wake = resolve;
+        });
+        wake = null;
+      }
+      await finished;
+      const outputs = await all;
       for (const { r, result, durationMs } of outputs) {
         results.set(r.call.id, result);
         logger.info('Tool call', 'agent', {

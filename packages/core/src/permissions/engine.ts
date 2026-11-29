@@ -1,3 +1,5 @@
+import * as path from 'path';
+
 import { minimatch } from 'minimatch';
 
 import { AgentTool } from '../tools/tool.js';
@@ -29,6 +31,8 @@ export interface PermissionConfig {
   mode?: PermissionMode;
   allow?: string[];
   deny?: string[];
+  /** Directories the agent may write to without asking (e.g. its temp folder). */
+  trustedDirs?: string[];
 }
 
 /** Commands that are refused outright, in any mode. */
@@ -72,10 +76,25 @@ export function primaryArgument(toolName: string, input: Record<string, unknown>
   return toolName;
 }
 
+/** Wildcard match where `*` matches any characters (including / and \). */
+export function wildcardMatch(text: string, pattern: string): boolean {
+  const regex = new RegExp(
+    `^${pattern
+      .split('*')
+      .map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*')}$`,
+    's'
+  );
+  return regex.test(text.trim());
+}
+
 function ruleMatches(rule: PermissionRule, tool: AgentTool, input: Record<string, unknown>) {
   if (!minimatch(tool.name, rule.tool)) return false;
   if (!rule.pattern) return true;
   const arg = primaryArgument(tool.name, input);
+  // Commands contain paths and flags, so `*` must match anything there; file paths keep
+  // glob semantics (`src/**` vs `src/*`).
+  if (typeof input.command === 'string') return wildcardMatch(arg, rule.pattern);
   return minimatch(arg, rule.pattern, { dot: true, nocase: process.platform === 'win32' });
 }
 
@@ -85,6 +104,13 @@ export function suggestRule(tool: AgentTool, input: Record<string, unknown>): st
     const words = input.command.trim().split(/\s+/);
     const prefix = words.slice(0, Math.min(2, words.length)).join(' ');
     return formatRule({ tool: tool.name, pattern: `${prefix}*` });
+  }
+  if (tool.kind === 'network' && typeof input.url === 'string') {
+    try {
+      return formatRule({ tool: tool.name, pattern: `${new URL(input.url).origin}/**` });
+    } catch {
+      // fall through
+    }
   }
   return formatRule({ tool: tool.name });
 }
@@ -98,11 +124,27 @@ export class PermissionEngine {
   private allow: PermissionRule[];
   private deny: PermissionRule[];
   private sessionAllow: PermissionRule[] = [];
+  private trustedDirs: string[];
 
   constructor(config: PermissionConfig = {}) {
     this.mode = config.mode ?? 'default';
     this.allow = (config.allow ?? []).map(parseRule);
     this.deny = (config.deny ?? []).map(parseRule);
+    this.trustedDirs = (config.trustedDirs ?? []).map(d => path.resolve(d));
+  }
+
+  /** Allow writes inside this directory without asking. */
+  addTrustedDir(dir: string): void {
+    this.trustedDirs.push(path.resolve(dir));
+  }
+
+  private isTrustedWrite(tool: AgentTool, input: Record<string, unknown>): boolean {
+    if (tool.kind !== 'write' || typeof input.path !== 'string') return false;
+    const target = path.resolve(input.path);
+    return this.trustedDirs.some(dir => {
+      const rel = path.relative(dir, target);
+      return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    });
   }
 
   getMode(): PermissionMode {
@@ -136,6 +178,9 @@ export class PermissionEngine {
     if (this.mode === 'bypass') return { behavior: 'allow', reason: 'bypass mode' };
     if ([...this.allow, ...this.sessionAllow].some(rule => ruleMatches(rule, tool, input))) {
       return { behavior: 'allow', reason: 'allowed by rule' };
+    }
+    if (this.isTrustedWrite(tool, input)) {
+      return { behavior: 'allow', reason: 'inside a trusted directory' };
     }
     if (tool.kind === 'read' || tool.kind === 'meta') {
       return { behavior: 'allow', reason: 'read-only' };

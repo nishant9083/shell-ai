@@ -13,6 +13,17 @@ export type ToolKind = 'read' | 'write' | 'exec' | 'network' | 'meta';
 export interface ToolContext {
   signal: AbortSignal;
   cwd: string;
+  /** Id of the current turn (used to group checkpoints). */
+  turnId?: string;
+  /** Report progress while running, e.g. live shell output or todo updates. */
+  emit?: (update: ToolUpdate) => void;
+}
+
+export type ToolUpdate = { type: 'output'; text: string } | { type: 'todos'; items: TodoItem[] };
+
+export interface TodoItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
 }
 
 export interface ToolResult {
@@ -53,23 +64,14 @@ export function truncateOutput(text: string, max = MAX_TOOL_OUTPUT_CHARS): strin
   return `${text.slice(0, head)}\n\n… [${omitted} characters omitted] …\n\n${text.slice(-tail)}`;
 }
 
+/** Kinds for LangChain-format tools (native v2 tools declare their own). */
 const KIND_BY_NAME: Record<string, ToolKind> = {
-  'file-read': 'read',
-  'file-search': 'read',
-  'file-grep': 'read',
-  'search-file-content': 'read',
-  'directory-list': 'read',
-  'current-directory': 'read',
-  'file-write': 'write',
-  'file-edit': 'write',
-  'grep-replace': 'write',
-  'shell-exec': 'exec',
-  'web-search': 'network',
-  'wikipedia-search': 'network',
-  'memory-add': 'meta',
-  'memory-retrieve': 'meta',
-  'memory-list': 'meta',
-  'memory-delete': 'meta',
+  web_search: 'network',
+  wikipedia_search: 'network',
+  memory_add: 'meta',
+  memory_search: 'meta',
+  memory_list: 'meta',
+  memory_delete: 'meta',
 };
 
 /** Kind for a registered tool name; unknown and MCP tools are treated as `exec`. */
@@ -112,6 +114,56 @@ export function normalizeToolOutput(output: unknown): ToolResult {
   const content = typeof value === 'string' ? value : JSON.stringify(value);
   return { ok: true, content: truncateOutput(content ?? '') };
 }
+
+export interface ToolDefinition<S extends ZodType> {
+  name: string;
+  description: string;
+  kind: ToolKind;
+  schema: S;
+  run(input: S['_output'], ctx: ToolContext): Promise<ToolResult>;
+}
+
+/** Define a native v2 tool from a zod schema. */
+export function defineTool<S extends ZodType>(def: ToolDefinition<S>): AgentTool {
+  const parameters = cleanSchema(
+    zodToJsonSchema(def.schema as any, { target: 'openApi3' }) as JSONSchema
+  );
+  return {
+    name: def.name,
+    description: def.description,
+    kind: def.kind,
+    parameters,
+    validate(input) {
+      const parsed = def.schema.safeParse(input);
+      if (parsed.success) return { ok: true, value: parsed.data as Record<string, unknown> };
+      const issues = parsed.error.issues
+        .map(issue => `- ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+        .join('\n');
+      return { ok: false, issues };
+    },
+    async run(input, ctx) {
+      try {
+        return await def.run(input as S['_output'], ctx);
+      } catch (error) {
+        if (ctx.signal.aborted) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        return { ok: false, error: message, content: `Error: ${message}` };
+      }
+    },
+  };
+}
+
+export const ok = (content: string, display?: unknown): ToolResult => ({
+  ok: true,
+  content: truncateOutput(content),
+  display,
+});
+
+export const fail = (error: string): ToolResult => ({
+  ok: false,
+  error,
+  content: `Error: ${error}`,
+});
 
 /**
  * Adapt a LangChain DynamicStructuredTool (the v1 tool format, also used for MCP tools)

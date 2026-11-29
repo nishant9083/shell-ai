@@ -14,6 +14,61 @@ const { isEqual } = lodash;
 /** Opening line of the built-in system prompt shipped in v1.x, used to detect stale copies. */
 const V1_PROMPT_MARKER = 'You are an interactive CLI assistant for software development tasks.';
 
+/** Tools enabled by default (MCP tools are always added). */
+export const DEFAULT_TOOLS = [
+  'read_file',
+  'write_file',
+  'edit_file',
+  'multi_edit',
+  'list_dir',
+  'glob',
+  'grep',
+  'shell',
+  'shell_output',
+  'shell_kill',
+  'todo_write',
+  'web_fetch',
+  'web_search',
+  'wikipedia_search',
+  'memory_add',
+  'memory_search',
+  'memory_list',
+  'memory_delete',
+];
+
+/** v1 tool names and their v2 replacements. */
+const V1_TOOL_NAMES: Record<string, string[]> = {
+  'file-read': ['read_file'],
+  'file-write': ['write_file'],
+  'file-edit': ['edit_file', 'multi_edit'],
+  'file-search': ['grep'],
+  'search-file-content': ['grep'],
+  'file-grep': ['glob'],
+  'grep-replace': ['edit_file'],
+  'shell-exec': ['shell', 'shell_output', 'shell_kill'],
+  'directory-list': ['list_dir'],
+  'current-directory': ['list_dir'],
+  'web-search': ['web_search'],
+  'wikipedia-search': ['wikipedia_search'],
+  'memory-list': ['memory_list'],
+  'memory-retrieve': ['memory_search'],
+  'memory-add': ['memory_add'],
+  'memory-delete': ['memory_delete'],
+};
+
+/** Translate a v1 enabledTools list to v2 names (v2 names pass through). */
+export function migrateToolNames(names: string[]): string[] {
+  const hasV1 = names.some(n => n in V1_TOOL_NAMES);
+  if (!hasV1) return names;
+  const migrated = new Set<string>();
+  for (const name of names) (V1_TOOL_NAMES[name] ?? [name]).forEach(n => migrated.add(n));
+  // Tools that had no v1 equivalent are new capabilities; enable them too.
+  ['todo_write', 'web_fetch'].forEach(n => migrated.add(n));
+  return DEFAULT_TOOLS.filter(n => migrated.has(n)).concat(
+    [...migrated].filter(n => !DEFAULT_TOOLS.includes(n))
+  );
+}
+
 function buildDefaults(): AppConfig {
   return {
     ollamaUrl: 'http://localhost:11434',
@@ -24,24 +79,7 @@ function buildDefaults(): AppConfig {
     // Empty means: use the built-in prompt (prompts/builder.ts). Non-empty replaces its identity section.
     systemPrompt: '',
     workingDirectory: process.cwd(),
-    enabledTools: [
-      'file-read',
-      'file-write',
-      'file-edit',
-      'file-search',
-      'shell-exec',
-      'directory-list',
-      'current-directory',
-      'web-search',
-      'wikipedia-search',
-      'memory-list',
-      'memory-retrieve',
-      'memory-add',
-      'memory-delete',
-      'file-grep',
-      'grep-replace',
-      'search-file-content',
-    ],
+    enabledTools: [...DEFAULT_TOOLS],
     plugins: [],
     memory: {
       maxMessages: 100,
@@ -69,6 +107,9 @@ export function stripDefaults(
   delete result.workingDirectory;
   if (typeof result.systemPrompt === 'string' && result.systemPrompt.startsWith(V1_PROMPT_MARKER)) {
     delete result.systemPrompt;
+  }
+  if (Array.isArray(result.enabledTools)) {
+    result.enabledTools = migrateToolNames(result.enabledTools);
   }
   for (const key of Object.keys(result) as (keyof AppConfig)[]) {
     if (result[key] === undefined || isEqual(result[key], defaults[key])) {

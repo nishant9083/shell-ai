@@ -74,6 +74,13 @@ describe('PermissionEngine', () => {
     expect(engine.check(write, { path: 'package.json' }).behavior).toBe('ask');
   });
 
+  it('matches command rules across paths and flags', () => {
+    const engine = new PermissionEngine({ allow: ['shell-exec(node*)'] });
+    expect(engine.check(shell, { command: 'node C:\\Users\\me\\tmp\\fib.js' }).behavior).toBe('allow');
+    expect(engine.check(shell, { command: 'node /tmp/fib.js --flag' }).behavior).toBe('allow');
+    expect(engine.check(shell, { command: 'rm node' }).behavior).toBe('ask');
+  });
+
   it('suggests a prefix rule for commands', () => {
     const decision = new PermissionEngine().check(shell, { command: 'npm run build --prod' });
     expect(decision).toMatchObject({ behavior: 'ask', suggestedRule: 'shell-exec(npm run*)' });

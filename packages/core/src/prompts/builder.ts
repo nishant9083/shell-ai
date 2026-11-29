@@ -94,32 +94,55 @@ function toolRules(tools: AgentTool[], env: EnvironmentInfo, profile: PromptProf
   rules.push(
     `- Use absolute paths in tool calls (${pathStyle}). The working directory is given below.`
   );
-  if (has('search-file-content') || has('file-search')) {
+  const search = ['grep', 'glob'].filter(has);
+  if (search.length > 0) {
     rules.push(
-      `- To find code, search first (${['search-file-content', 'file-grep'].filter(has).join(', ') || 'file-search'}), then read only the files you need.`
+      `- Find code with ${search.map(s => `\`${s}\``).join(' and ')} before reading; then read only the files and line ranges you need.`
     );
   }
-  if (has('file-read'))
-    rules.push('- Read a file before editing it, and re-read it if an edit fails.');
-  if (has('file-edit')) {
+  if (has('read_file')) {
     rules.push(
-      '- Prefer `file-edit` with find-replace for small changes; use `file-write` only for new files or full rewrites.'
+      '- Read a file before changing it. Edits to files you have not read, or that changed since, are rejected; re-read and retry.'
     );
   }
-  if (has('shell-exec')) {
+  if (has('edit_file')) {
     rules.push(
-      `- Shell commands run in ${env.shell} (non-interactive). Use its syntax, avoid commands that wait for input, and explain any command that changes the system before running it.`
+      '- Change existing files with `edit_file` (or `multi_edit` for several changes to one file): copy old_string exactly from the file, with enough context to be unique. Use `write_file` only for new files or full rewrites.'
     );
   }
-  if (has('memory-add')) {
+  if (has('shell')) {
     rules.push(
-      '- Use `memory-add` only for durable facts worth remembering across sessions (preferences, conventions, commands). Never store secrets.'
+      '- Run commands with `shell`. Choose the shell whose syntax you write (see "Shells" below) and pass it in the `shell` parameter; do not mix syntaxes. Commands are non-interactive: no prompts, no stdin.'
+    );
+    if (has('shell_output')) {
+      rules.push(
+        '- Start servers, watchers and other long-running commands with run_in_background, then check them with `shell_output` and stop them with `shell_kill` when done.'
+      );
+    }
+    rules.push(
+      '- Before a command that changes the system (installs, deletes, git operations), say what it does.'
     );
   }
-  if (has('web-search'))
+  if (has('todo_write')) {
     rules.push(
-      '- Use `web-search` for information that is not in the codebase or may be newer than your knowledge.'
+      '- For tasks with three or more steps, keep a checklist with `todo_write`: one item in_progress at a time, marked completed as soon as it is done.'
     );
+  }
+  if (has('memory_add')) {
+    rules.push(
+      '- Use `memory_add` only for durable facts worth remembering across sessions (preferences, conventions, commands). Never store secrets.'
+    );
+  }
+  if (has('web_fetch') || has('web_search')) {
+    rules.push(
+      `- Use ${['web_search', 'web_fetch']
+        .filter(has)
+        .map(t => `\`${t}\``)
+        .join(
+          ' / '
+        )} for documentation or facts that are not in the codebase or may be newer than your knowledge.`
+    );
+  }
   rules.push(
     '- If the user denies a tool call, do not retry it; adjust or ask what they want instead.'
   );
@@ -131,19 +154,49 @@ function toolRules(tools: AgentTool[], env: EnvironmentInfo, profile: PromptProf
   return `# Tool use\n${rules.join('\n')}`;
 }
 
+/** Environment variables injected into every command (see agentCommandEnv). */
+const INJECTED_ENV_NOTE =
+  'CI=1, TERM=dumb, NO_COLOR=1, PAGER=cat, GIT_PAGER=cat, GIT_TERMINAL_PROMPT=0, GIT_EDITOR=true, PYTHONUNBUFFERED=1, npm_config_yes=true';
+
 function environmentSection(env: EnvironmentInfo): string {
-  const lines = [
-    `Working directory: ${env.cwd}`,
-    `Platform: ${env.osName}`,
-    `Shell for commands: ${env.shell}`,
-    `Date: ${env.date}`,
-  ];
+  const lines = [`Working directory: ${env.cwd}`, `Platform: ${env.osName}`, `Date: ${env.date}`];
   if (env.gitRoot) {
     lines.push(
       `Git repository: ${env.gitRoot}${env.gitBranch ? ` (branch ${env.gitBranch})` : ''}`
     );
   } else {
     lines.push('Git repository: no');
+  }
+
+  const shells = env.shells ?? [];
+  if (shells.length > 0) {
+    lines.push('', '## Shells');
+    lines.push(...shells.map((s, i) => `- ${s.name}: ${s.label}${i === 0 ? ' (default)' : ''}`));
+    if (env.platform === 'win32') {
+      lines.push(
+        'On Windows prefer PowerShell (pwsh/powershell) syntax, e.g. Get-ChildItem, Remove-Item, $env:VAR. Use bash only for POSIX scripts, and cmd only for .bat/.cmd workflows.'
+      );
+    }
+  } else {
+    lines.push(`Shell for commands: ${env.shell}`);
+  }
+
+  if (env.tempDir) {
+    lines.push(
+      '',
+      '## Scratch directory',
+      `${env.tempDir}`,
+      'Use it for temporary files: scripts, downloads, logs, experiments. Files written there need no approval. It is also available to commands as SHELL_AI_TMPDIR. Do not put temporary files in the project.'
+    );
+  }
+
+  lines.push(
+    '',
+    '## Command environment',
+    `Every command runs with these variables set so tools stay non-interactive: ${INJECTED_ENV_NOTE}, SHELL_AI=1.`
+  );
+  if (env.commands && env.commands.length > 0) {
+    lines.push(`Available on PATH: ${env.commands.join(', ')}.`);
   }
   return `# Environment\n${lines.join('\n')}`;
 }

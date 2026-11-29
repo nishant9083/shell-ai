@@ -91,6 +91,30 @@ export class AutocompleteManager {
       icon: figures.arrowLeft,
     },
     {
+      value: 'undo',
+      description: 'Revert the files changed in the last turn',
+      type: 'command',
+      icon: figures.arrowLeft,
+    },
+    {
+      value: 'plan',
+      description: 'Toggle plan mode (read-only, then propose a plan)',
+      type: 'command',
+      icon: figures.info,
+    },
+    {
+      value: 'mode',
+      description: 'Permission mode: default | acceptEdits | plan | bypass',
+      type: 'command',
+      icon: figures.info,
+    },
+    {
+      value: 'jobs',
+      description: 'List background commands started by the agent',
+      type: 'command',
+      icon: figures.hamburger,
+    },
+    {
       value: 'prompt',
       description: 'Show the current system prompt',
       type: 'command',

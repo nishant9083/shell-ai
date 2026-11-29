@@ -11,7 +11,7 @@ export class MemoryTool {
   constructor(private store: () => FactStore = getFactStore) {}
 
   MemoryAddTool = new DynamicStructuredTool({
-    name: 'memory-add',
+    name: 'memory_add',
     description:
       'Save a short, durable fact for future sessions: a user preference, a project convention, a useful command, or a gotcha. ' +
       'Use only for information that will matter again; never for secrets or one-off details.',
@@ -42,7 +42,7 @@ export class MemoryTool {
   });
 
   MemoryRetrieveTool = new DynamicStructuredTool({
-    name: 'memory-retrieve',
+    name: 'memory_search',
     description: 'Search saved memories for facts relevant to a query.',
     schema: z.object({
       query: z.string().min(1).describe('What to look for'),
@@ -63,7 +63,7 @@ export class MemoryTool {
   });
 
   MemoryListTool = new DynamicStructuredTool({
-    name: 'memory-list',
+    name: 'memory_list',
     description: 'List saved memories.',
     schema: z.object({
       scope: z.enum(['project', 'user', 'all']).default('all'),
@@ -83,7 +83,7 @@ export class MemoryTool {
   });
 
   MemoryDeleteTool = new DynamicStructuredTool({
-    name: 'memory-delete',
+    name: 'memory_delete',
     description: 'Delete a saved memory by id (when it is wrong or outdated).',
     schema: z.object({ id: z.string().min(1) }),
     func: async ({ id }) => {
