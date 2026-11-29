@@ -4,19 +4,17 @@ import * as path from 'path';
 import fs from 'fs-extra';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { DynamicStructuredTool } from '@langchain/core/tools';
 
-import { fromLangChainTool, normalizeToolOutput, truncateOutput } from '../tools/tool.js';
+import { defineEnvelopeTool, normalizeToolOutput, truncateOutput } from '../tools/tool.js';
 import { Logger, redact, redactString } from '../utils/logger.js';
 
-describe('fromLangChainTool', () => {
-  const lc = new DynamicStructuredTool({
+describe('defineEnvelopeTool', () => {
+  const tool = defineEnvelopeTool({
     name: 'web_search',
     description: 'Search the web',
     schema: z.object({ path: z.string().describe('File path'), limit: z.number().default(10) }),
     func: async ({ path: p }) => JSON.stringify({ success: true, data: { content: `body of ${p}` } }),
   });
-  const tool = fromLangChainTool(lc);
 
   it('exposes a clean JSON schema and infers the kind', () => {
     expect(tool.kind).toBe('network');

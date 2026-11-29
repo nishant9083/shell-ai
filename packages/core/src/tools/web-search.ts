@@ -1,7 +1,17 @@
-import axios from 'axios';
-import { load as cheerioLoad } from 'cheerio';
-import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
+
+import { defineEnvelopeTool } from './tool.js';
+
+/** axios and cheerio are only needed for web search; load them on first use to keep startup fast. */
+async function httpGet(url: string, config?: Record<string, unknown>) {
+  const { default: axios } = await import('axios');
+  return axios.get(url, config);
+}
+
+async function cheerioLoad(html: string) {
+  const { load } = await import('cheerio');
+  return load(html);
+}
 // Search result interface
 export interface SearchResult {
   title: string;
@@ -24,7 +34,8 @@ export interface WebSearchResponse {
   error?: string;
 }
 
-export const WebSearchTool = new DynamicStructuredTool({
+export const WebSearchTool = defineEnvelopeTool({
+  kind: 'network',
   name: 'web_search',
   description: 'Search the web for information using various search engines',
   schema: z.object({
@@ -215,7 +226,7 @@ async function searchGoogle(
   }
 
   try {
-    const response = await axios.get(searchUrl, {
+    const response = await httpGet(searchUrl, {
       headers: {
         'User-Agent': getRandomUserAgent(),
         Accept: 'text/html',
@@ -224,7 +235,7 @@ async function searchGoogle(
       timeout: 10000,
     });
 
-    const $ = cheerioLoad(response.data);
+    const $ = await cheerioLoad(response.data);
     const results: SearchResult[] = [];
 
     // Parse search results - this is prone to breaking if Google changes their HTML structure
@@ -299,7 +310,7 @@ async function searchDuckDuckGo(
   }
 
   try {
-    const response = await axios.get(searchUrl, {
+    const response = await httpGet(searchUrl, {
       headers: {
         'User-Agent': getRandomUserAgent(),
         Accept: 'text/html',
@@ -308,7 +319,7 @@ async function searchDuckDuckGo(
       timeout: 10000,
     });
 
-    const $ = cheerioLoad(response.data);
+    const $ = await cheerioLoad(response.data);
     const results: SearchResult[] = [];
 
     // Parse search results
@@ -392,7 +403,7 @@ async function searchBing(
   }
 
   try {
-    const response = await axios.get(searchUrl, {
+    const response = await httpGet(searchUrl, {
       headers: {
         'User-Agent': getRandomUserAgent(),
         Accept: 'text/html',
@@ -401,7 +412,7 @@ async function searchBing(
       timeout: 10000,
     });
 
-    const $ = cheerioLoad(response.data);
+    const $ = await cheerioLoad(response.data);
     const results: SearchResult[] = [];
 
     // Parse search results
@@ -451,7 +462,7 @@ async function searchBing(
 
 async function fetchPageContent(url: string): Promise<string> {
   try {
-    const response = await axios.get(url, {
+    const response = await httpGet(url, {
       headers: {
         'User-Agent': getRandomUserAgent(),
         Accept: 'text/html',
@@ -461,7 +472,7 @@ async function fetchPageContent(url: string): Promise<string> {
       maxRedirects: 5,
     });
 
-    const $ = cheerioLoad(response.data);
+    const $ = await cheerioLoad(response.data);
 
     // Remove script tags, style tags, and other non-content elements
     $('script, style, iframe, nav, footer, header, aside, .ads, .banner, .cookie-notice').remove();
@@ -498,7 +509,8 @@ async function fetchPageContent(url: string): Promise<string> {
   }
 }
 
-export const WikipediaSearchTool = new DynamicStructuredTool({
+export const WikipediaSearchTool = defineEnvelopeTool({
+  kind: 'network',
   name: 'wikipedia_search',
   description: 'Search Wikipedia for information about a topic',
   schema: z.object({
@@ -525,7 +537,7 @@ export const WikipediaSearchTool = new DynamicStructuredTool({
       const searchUrl = `https://${language}.wikipedia.org/w/api.php`;
 
       // First, search for matching articles
-      const searchResponse = await axios.get(searchUrl, {
+      const searchResponse = await httpGet(searchUrl, {
         params: {
           action: 'query',
           list: 'search',
@@ -569,7 +581,7 @@ export const WikipediaSearchTool = new DynamicStructuredTool({
         try {
           const pageId = results[0].pageId;
 
-          const contentResponse = await axios.get(searchUrl, {
+          const contentResponse = await httpGet(searchUrl, {
             params: {
               action: 'query',
               prop: 'extracts|info|categories',

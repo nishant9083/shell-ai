@@ -17,6 +17,8 @@
     "node_modules",
     "**/*.test.ts",
     "**/*.spec.ts",
-    "**/*.js" 
+    "**/*.js",
+    "**/__tests__/**",
+    "**/*.test.tsx"
   ]
 }

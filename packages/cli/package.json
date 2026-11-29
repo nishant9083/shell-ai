@@ -19,22 +19,14 @@
   },
   "dependencies": {
     "@shell-ai/core": "^1.1.1",
-    "ansi-escapes": "^7.0.0",
-    "boxen": "^8.0.1",
     "chalk": "^5.6.0",
     "commander": "^14.0.0",
-    "figures": "^6.1.0",
     "ink": "^6.2.2",
-    "ink-spinner": "^5.0.0",
-    "inquirer": "^12.9.4",
     "marked": "^15.0.12",
     "marked-terminal": "^7.3.0",
     "ollama": "^0.5.17",
-    "ora": "^8.2.0",
     "react": "^19.1.1",
-    "string-width": "^8.0.0",
-    "terminal-size": "^4.0.0",
-    "wrap-ansi": "^9.0.0"
+    "string-width": "^8.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",

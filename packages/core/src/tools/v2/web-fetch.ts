@@ -1,4 +1,3 @@
-import * as cheerio from 'cheerio';
 import { z } from 'zod';
 
 import { AgentTool, defineTool, fail, ok } from '../tool.js';
@@ -15,10 +14,12 @@ type AnyNode = {
 };
 
 /** Convert HTML to compact Markdown, keeping headings, links, lists and code. */
-export function htmlToMarkdown(
+export async function htmlToMarkdown(
   html: string,
   baseUrl?: string
-): { title: string; markdown: string } {
+): Promise<{ title: string; markdown: string }> {
+  // Loaded on first use: cheerio is slow to import and only needed here.
+  const cheerio = await import('cheerio');
   const $ = cheerio.load(html);
   const title = $('title').first().text().trim();
   $(
@@ -157,7 +158,7 @@ export function createWebFetchTool(fetchImpl: typeof fetch = fetch): AgentTool {
       let text: string;
       let title = '';
       if (/html/i.test(type)) {
-        const converted = htmlToMarkdown(body, response.url || url);
+        const converted = await htmlToMarkdown(body, response.url || url);
         text = converted.markdown;
         title = converted.title;
       } else {

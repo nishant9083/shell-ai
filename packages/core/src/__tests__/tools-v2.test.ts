@@ -263,8 +263,8 @@ describe('todo_write', () => {
 });
 
 describe('web_fetch', () => {
-  it('converts HTML to Markdown, dropping navigation and scripts', () => {
-    const { title, markdown } = htmlToMarkdown(
+  it('converts HTML to Markdown, dropping navigation and scripts', async () => {
+    const { title, markdown } = await htmlToMarkdown(
       `<html><head><title>Docs</title><script>x()</script></head><body><nav>menu</nav>
        <main><h1>Install</h1><p>Run <code>npm i</code> then see <a href="/guide">the guide</a>.</p>
        <ul><li>fast</li><li>small</li></ul><pre>line1\nline2</pre></main></body></html>`,

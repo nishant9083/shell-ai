@@ -3,8 +3,6 @@ import { randomUUID } from 'crypto';
 import { Command } from 'commander';
 import { ConfigManager, MCPManager, PERMISSION_MODES, logger } from '@shell-ai/core';
 
-import { startTui } from '../tui/index.js';
-
 import { ensureModelInstalled } from './onboarding.js';
 import { registerMcpCommand } from './mcp-command.js';
 import { AgentAdapter } from './agent-adapter.js';
@@ -144,6 +142,8 @@ export async function main(): Promise<void> {
         process.stdout.write('\x1B]0;Shell AI\x07');
         process.once('exit', () => process.stdout.write('\x1B]0;\x07'));
       }
+      // Loaded only for interactive use: the UI (Ink, React, Markdown) is the slowest part to import.
+      const { startTui } = await import('../tui/index.js');
       await startTui({
         configManager,
         mcpManager,

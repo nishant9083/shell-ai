@@ -1,7 +1,8 @@
-import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 
 import { FACT_CATEGORIES, FactStore, getFactStore } from '../memory/facts.js';
+
+import { defineEnvelopeTool } from './tool.js';
 
 /**
  * Memory tools backed by the fact store. Tool names are unchanged from v1 so existing
@@ -10,7 +11,8 @@ import { FACT_CATEGORIES, FactStore, getFactStore } from '../memory/facts.js';
 export class MemoryTool {
   constructor(private store: () => FactStore = getFactStore) {}
 
-  MemoryAddTool = new DynamicStructuredTool({
+  MemoryAddTool = defineEnvelopeTool({
+    kind: 'meta',
     name: 'memory_add',
     description:
       'Save a short, durable fact for future sessions: a user preference, a project convention, a useful command, or a gotcha. ' +
@@ -41,7 +43,8 @@ export class MemoryTool {
     },
   });
 
-  MemoryRetrieveTool = new DynamicStructuredTool({
+  MemoryRetrieveTool = defineEnvelopeTool({
+    kind: 'meta',
     name: 'memory_search',
     description: 'Search saved memories for facts relevant to a query.',
     schema: z.object({
@@ -62,7 +65,8 @@ export class MemoryTool {
     },
   });
 
-  MemoryListTool = new DynamicStructuredTool({
+  MemoryListTool = defineEnvelopeTool({
+    kind: 'meta',
     name: 'memory_list',
     description: 'List saved memories.',
     schema: z.object({
@@ -82,7 +86,8 @@ export class MemoryTool {
     },
   });
 
-  MemoryDeleteTool = new DynamicStructuredTool({
+  MemoryDeleteTool = defineEnvelopeTool({
+    kind: 'meta',
     name: 'memory_delete',
     description: 'Delete a saved memory by id (when it is wrong or outdated).',
     schema: z.object({ id: z.string().min(1) }),

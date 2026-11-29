@@ -1,4 +1,3 @@
-import { DynamicStructuredTool } from '@langchain/core/tools';
 import { ZodType } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 
@@ -77,10 +76,6 @@ const KIND_BY_NAME: Record<string, ToolKind> = {
 /** Kind for a registered tool name; unknown and MCP tools are treated as `exec`. */
 export function inferToolKind(name: string): ToolKind {
   return KIND_BY_NAME[name] ?? 'exec';
-}
-
-function isZodSchema(schema: unknown): schema is ZodType {
-  return !!schema && typeof (schema as ZodType).safeParse === 'function';
 }
 
 /** Flatten a JSON schema produced by zod-to-json-schema into what models expect. */
@@ -166,44 +161,21 @@ export const fail = (error: string): ToolResult => ({
 });
 
 /**
- * Adapt a LangChain DynamicStructuredTool (the v1 tool format, also used for MCP tools)
- * to the v2 contract.
+ * Define a tool whose function returns the v1 envelope ({ success, data, error }) or plain
+ * text; the result is normalized into a ToolResult. Used by the web search and memory tools.
  */
-export function fromLangChainTool(tool: DynamicStructuredTool, kind?: ToolKind): AgentTool {
-  const schema = tool.schema as unknown;
-  const zodSchema = isZodSchema(schema) ? schema : undefined;
-  const parameters = zodSchema
-    ? cleanSchema(zodToJsonSchema(zodSchema as any, { target: 'openApi3' }) as JSONSchema)
-    : cleanSchema((schema ?? {}) as JSONSchema);
-  const required = (parameters.required as string[] | undefined) ?? [];
-
-  return {
-    name: tool.name,
-    description: tool.description,
-    kind: kind ?? inferToolKind(tool.name),
-    parameters,
-    validate(input) {
-      if (zodSchema) {
-        const parsed = zodSchema.safeParse(input);
-        if (parsed.success) return { ok: true, value: parsed.data as Record<string, unknown> };
-        const issues = parsed.error.issues
-          .map(issue => `- ${issue.path.join('.') || '(root)'}: ${issue.message}`)
-          .join('\n');
-        return { ok: false, issues };
-      }
-      const missing = required.filter(key => input[key] === undefined);
-      return missing.length > 0
-        ? { ok: false, issues: missing.map(key => `- ${key}: Required`).join('\n') }
-        : { ok: true, value: input };
-    },
-    async run(input) {
-      try {
-        const output = await tool.func(input as any);
-        return normalizeToolOutput(output);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { ok: false, error: message, content: `Error: ${message}` };
-      }
-    },
-  };
+export function defineEnvelopeTool<S extends ZodType>(def: {
+  name: string;
+  description: string;
+  kind?: ToolKind;
+  schema: S;
+  func: (input: S['_output']) => Promise<unknown>;
+}): AgentTool {
+  return defineTool({
+    name: def.name,
+    description: def.description,
+    kind: def.kind ?? inferToolKind(def.name),
+    schema: def.schema,
+    run: async input => normalizeToolOutput(await def.func(input)),
+  });
 }

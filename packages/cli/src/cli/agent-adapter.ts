@@ -37,7 +37,6 @@ import {
   createProvider,
   discoverInstructions,
   formatFacts,
-  fromLangChainTool,
   getEnvironmentInfo,
   getFactStore,
   loadSystemPromptOverride,
@@ -193,10 +192,7 @@ export class AgentAdapter {
   /** Built-in tools plus memory, web search and MCP tools, filtered by enabledTools. */
   private getEnabledTools(): AgentTool[] {
     const enabled = new Set(this.configManager.getConfig().enabledTools);
-    const legacy = toolRegistry
-      .list()
-      .filter(tool => enabled.has(tool.name))
-      .map(tool => fromLangChainTool(tool));
+    const legacy = toolRegistry.list().filter(tool => enabled.has(tool.name));
     const mcp = this.mcpManager?.getAgentTools() ?? [];
     // The skill tool only appears when there are skills to load.
     const hasSkills = loadSkills(this.env.cwd).length > 0;

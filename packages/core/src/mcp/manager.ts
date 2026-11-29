@@ -1,12 +1,3 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {
-  PromptListChangedNotificationSchema,
-  ResourceListChangedNotificationSchema,
-  ToolListChangedNotificationSchema,
-} from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
 import { JSONSchema } from '../provider/types.js';
@@ -139,6 +130,8 @@ async function authHeaders(
 
 /** Connect to a real MCP server with the SDK. */
 export const defaultClientFactory: MCPClientFactory = async spec => {
+  // The SDK is loaded only when a server is configured, to keep startup fast.
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   let transport;
   if (spec.transport === 'stdio') {
     if (!spec.command) throw new Error('No command configured');
@@ -147,6 +140,7 @@ export const defaultClientFactory: MCPClientFactory = async spec => {
         ([, v]) => typeof v === 'string'
       )
     ) as Record<string, string>;
+    const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
     transport = new StdioClientTransport({
       command: spec.command,
       args: spec.args ?? [],
@@ -157,6 +151,10 @@ export const defaultClientFactory: MCPClientFactory = async spec => {
   } else {
     if (!spec.url) throw new Error('No url configured');
     const headers = await authHeaders(spec.headers ?? {}, spec.auth);
+    const { SSEClientTransport } = await import('@modelcontextprotocol/sdk/client/sse.js');
+    const { StreamableHTTPClientTransport } = await import(
+      '@modelcontextprotocol/sdk/client/streamableHttp.js'
+    );
     transport =
       spec.transport === 'sse'
         ? new SSEClientTransport(new URL(spec.url), { requestInit: { headers } })
@@ -268,6 +266,11 @@ export class MCPManager {
       };
       await this.refresh(conn);
       conn.status = 'connected';
+      const {
+        PromptListChangedNotificationSchema,
+        ResourceListChangedNotificationSchema,
+        ToolListChangedNotificationSchema,
+      } = await import('@modelcontextprotocol/sdk/types.js');
       client.setNotificationHandler?.(ToolListChangedNotificationSchema, async () => {
         await this.refresh(conn);
         this.emit();

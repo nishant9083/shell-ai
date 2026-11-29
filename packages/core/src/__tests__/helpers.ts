@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { DynamicStructuredTool } from '@langchain/core/tools';
 
 import { Agent, AgentOptions } from '../agent/loop.js';
 import { AgentEvent, ApprovalRequest, ApprovalResponse } from '../agent/events.js';
@@ -12,7 +11,7 @@ import {
   StreamChunk,
   ToolCallRequest,
 } from '../provider/types.js';
-import { AgentTool, ToolKind, fromLangChainTool } from '../tools/tool.js';
+import { AgentTool, ToolKind, defineEnvelopeTool } from '../tools/tool.js';
 
 export type ScriptStep = StreamChunk[] | Error | ((request: ChatRequest) => StreamChunk[]);
 
@@ -71,13 +70,13 @@ export function makeTool(
   run: (input: Record<string, any>) => unknown = () => ({ ok: true }),
   schema: z.ZodObject<any> = z.object({ command: z.string().optional(), path: z.string().optional() })
 ): AgentTool {
-  const lc = new DynamicStructuredTool({
+  return defineEnvelopeTool({
     name,
     description: `${name} tool`,
+    kind,
     schema,
     func: async (input: any) => JSON.stringify({ success: true, data: await run(input) }),
   });
-  return fromLangChainTool(lc, kind);
 }
 
 export function makeAgent(
