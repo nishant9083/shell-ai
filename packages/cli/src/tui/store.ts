@@ -6,6 +6,8 @@ import type {
   ToolKind,
 } from '@shell-ai/core';
 
+import { formatDuration } from './format.js';
+
 /**
  * UI state, derived only from agent events and UI actions (no shared mutable arrays).
  * Finished items move into `items` once and are printed to scrollback; everything that
@@ -30,7 +32,8 @@ export interface ToolView {
   durationMs?: number;
 }
 
-export type Tone = 'info' | 'success' | 'warn' | 'error';
+/** `tip` is a quiet one-line hint, shown without spacing under the welcome card. */
+export type Tone = 'info' | 'success' | 'warn' | 'error' | 'tip';
 
 export type TranscriptItem =
   | { id: number; kind: 'banner' }
@@ -38,7 +41,9 @@ export type TranscriptItem =
   | { id: number; kind: 'assistant'; text: string; thinking?: string }
   | { id: number; kind: 'tool'; tool: ToolView }
   | { id: number; kind: 'notice'; text: string; tone: Tone; markdown?: boolean }
-  | { id: number; kind: 'error'; message: string; hint?: string };
+  | { id: number; kind: 'error'; message: string; hint?: string }
+  /** A quiet line after a turn that did real work: time, tool calls, output tokens. */
+  | { id: number; kind: 'turn-summary'; ms: number; tools: number; tokens: number };
 
 export interface ApprovalView {
   toolCallId: string;
@@ -66,6 +71,11 @@ export interface AppState {
   status?: string;
   todos: TodoItem[];
   usage?: UsageView;
+  /** The effective context window, shown before the first reply has usage data. */
+  contextWindow?: number;
+  /** Tool calls and output tokens in the current turn, for the turn summary. */
+  turnTools?: number;
+  turnTokens?: number;
   mode: PermissionMode;
   model: string;
   branch?: string;
@@ -246,6 +256,7 @@ function reduceAgentEvent(state: AppState, event: AgentEvent): AppState {
         ),
       };
     case 'tool_end': {
+      state = { ...state, turnTools: (state.turnTools ?? 0) + 1 };
       const tool = state.running.find(t => t.id === event.id);
       const finished: ToolView = {
         ...(tool ?? {
@@ -292,6 +303,7 @@ function reduceAgentEvent(state: AppState, event: AgentEvent): AppState {
     case 'usage':
       return {
         ...state,
+        turnTokens: (state.turnTokens ?? 0) + (event.usage.completionTokens ?? 0),
         usage: {
           contextUsed: event.contextUsed,
           contextWindow: event.contextWindow,
@@ -325,11 +337,23 @@ function reduceAgentEvent(state: AppState, event: AgentEvent): AppState {
         ],
       };
     case 'done': {
+      const ms = state.turnStartedAt ? Date.now() - state.turnStartedAt : 0;
+      const tools = state.turnTools ?? 0;
       const ended = finishTurn(state);
       if (event.reason === 'cancelled') {
         ended.items = [
           ...ended.items,
-          { id: id(), kind: 'notice', tone: 'warn', text: 'Interrupted' },
+          {
+            id: id(),
+            kind: 'notice',
+            tone: 'warn',
+            text: ms >= 1000 ? `Interrupted after ${formatDuration(ms)}` : 'Interrupted',
+          },
+        ];
+      } else if (tools > 0 || ms >= 5000) {
+        ended.items = [
+          ...ended.items,
+          { id: id(), kind: 'turn-summary', ms, tools, tokens: state.turnTokens ?? 0 },
         ];
       }
       // A finished plan is no longer interesting; keep it while work remains.
@@ -353,6 +377,8 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         busy: true,
         turnStartedAt: Date.now(),
+        turnTools: 0,
+        turnTokens: 0,
         streaming: '',
         thinking: '',
         status: undefined,

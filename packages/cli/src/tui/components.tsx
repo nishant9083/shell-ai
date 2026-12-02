@@ -83,34 +83,130 @@ const LOGO = [
   '  ▄▄▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀▀▀    ▀ ▀ ▀',
 ];
 
-export function Banner({ model }: { model: string }) {
+const MODE_DESCRIPTION: Record<string, string> = {
+  default: 'asks before edits and commands',
+  acceptEdits: 'edits apply without asking; commands ask',
+  plan: 'read-only; proposes a plan first',
+  bypass: 'nothing asks (use with care)',
+};
+
+/** Path for display: ~ for the home folder. */
+function homePath(p: string): string {
+  const home = process.env.USERPROFILE || process.env.HOME;
+  return home && p.toLowerCase().startsWith(home.toLowerCase()) ? `~${p.slice(home.length)}` : p;
+}
+
+/**
+ * Welcome card: who is running (model), where (project and branch) and how carefully
+ * (permission mode). Narrow terminals get the same facts without the frame.
+ */
+export function Banner({ model, mode, branch }: { model: string; mode: string; branch?: string }) {
   const { theme, glyphs, bp, cwd, version, width } = useUi();
-  const unicodeLogo = glyphs.prompt === '›';
-  return (
-    <Box flexDirection="column" marginBottom={1}>
-      {bp !== 'xs' && unicodeLogo && (
-        <Box flexDirection="column">
-          {LOGO.map((line, i) => (
-            <Text key={i} color={c(theme, theme.accent)} bold>
-              {line}
-            </Text>
-          ))}
-        </Box>
-      )}
+  const unicode = glyphs.prompt === '›';
+  const cardWidth = Math.min(width, 78);
+  const inner = cardWidth - 4;
+  const labelWidth = 9;
+  const valueWidth = Math.max(10, inner - labelWidth);
+  const where = homePath(cwd);
+  const branchText = branch ? ` ${glyphs.bullet} ${branch}` : '';
+  const project = truncateMiddle(where, Math.max(10, valueWidth - branchText.length)) + branchText;
+  const modeColor =
+    mode === 'plan'
+      ? theme.info
+      : mode === 'bypass'
+        ? theme.danger
+        : mode === 'acceptEdits'
+          ? theme.warning
+          : theme.text;
+  const rows: { label: string; value: React.ReactNode }[] = [
+    { label: 'Model', value: <Text bold>{truncateEnd(model || '(none)', valueWidth)}</Text> },
+    { label: 'Project', value: <Text>{project}</Text> },
+    {
+      label: 'Mode',
+      value: (
+        <Text>
+          <Text color={c(theme, modeColor)} bold>
+            {mode}
+          </Text>
+          <Text color={c(theme, theme.muted)}>
+            {' '}
+            {glyphs.bullet}{' '}
+            {truncateEnd(MODE_DESCRIPTION[mode] ?? '', valueWidth - mode.length - 3)}
+          </Text>
+        </Text>
+      ),
+    },
+  ];
+  const facts = rows.map(r => (
+    <Box key={r.label}>
+      <Box width={labelWidth} flexShrink={0}>
+        <Text color={c(theme, theme.muted)}>{r.label}</Text>
+      </Box>
+      {r.value}
+    </Box>
+  ));
+  const hints = `/help commands ${glyphs.bullet} @ attach ${glyphs.bullet} ! shell ${glyphs.bullet} shift+tab mode`;
+
+  if (bp === 'xs') {
+    return (
+      <Box flexDirection="column">
+        <Text>
+          <Text color={c(theme, theme.accent)} bold>
+            {glyphs.assistant} Shell AI
+          </Text>
+          <Text color={c(theme, theme.muted)}> v{version}</Text>
+        </Text>
+        {facts}
+      </Box>
+    );
+  }
+
+  const title = (
+    <Box flexDirection="column" justifyContent="center">
       <Text>
         <Text color={c(theme, theme.accent)} bold>
-          {bp === 'xs' || !unicodeLogo ? 'Shell AI ' : '  '}
+          Shell AI
         </Text>
-        <Text color={c(theme, theme.muted)}>
-          v{version} {glyphs.bullet} {model} {glyphs.bullet}{' '}
-          {truncateMiddle(cwd, Math.max(10, width - model.length - 20))}
+        <Text color={c(theme, theme.muted)}> v{version}</Text>
+      </Text>
+      <Text color={c(theme, theme.muted)}>Local coding agent</Text>
+    </Box>
+  );
+  return (
+    <Box
+      flexDirection="column"
+      width={cardWidth}
+      borderStyle={unicode ? 'round' : 'classic'}
+      borderColor={c(theme, theme.border)}
+      paddingX={1}
+    >
+      {unicode && bp !== 'sm' ? (
+        <Box>
+          <Box flexDirection="column" marginRight={3}>
+            {LOGO.map((line, i) => (
+              <Text key={i} color={c(theme, theme.accent)} bold>
+                {line.trimStart()}
+              </Text>
+            ))}
+          </Box>
+          {title}
+        </Box>
+      ) : (
+        <Text>
+          <Text color={c(theme, theme.accent)} bold>
+            {glyphs.assistant} Shell AI
+          </Text>
+          <Text color={c(theme, theme.muted)}> v{version}</Text>
         </Text>
-      </Text>
-      <Text color={c(theme, theme.muted)}>
-        {bp === 'xs'
-          ? '  /help · @file · !cmd'
-          : '  /help for commands · @ to attach files · ! to run a command · Shift+Tab to change mode'}
-      </Text>
+      )}
+      <Box flexDirection="column" marginTop={1}>
+        {facts}
+      </Box>
+      <Box marginTop={1}>
+        <Text color={c(theme, theme.muted)} wrap="truncate-end">
+          {hints}
+        </Text>
+      </Box>
     </Box>
   );
 }
@@ -129,7 +225,8 @@ function UserLine({ text }: { text: string }) {
       </Text>
       <Box flexDirection="column" flexShrink={1}>
         {shown.map((line, i) => (
-          <Text key={i} color={c(theme, theme.user)}>
+          // The marker carries the color; the text stays in the terminal's own color.
+          <Text key={i} bold={i === 0 && shown.length === 1}>
             {line || ' '}
           </Text>
         ))}
@@ -415,6 +512,15 @@ export function ToolCard({
 
 function Notice({ text, tone, markdown }: { text: string; tone: string; markdown?: boolean }) {
   const { theme, glyphs } = useUi();
+  if (tone === 'tip') {
+    // Quiet one-liner directly under the welcome card.
+    return (
+      <Box paddingLeft={1}>
+        <Text color={c(theme, theme.accent)}>{glyphs.prompt} </Text>
+        <Text color={c(theme, theme.muted)}>{text}</Text>
+      </Box>
+    );
+  }
   const color =
     tone === 'error'
       ? theme.danger
@@ -445,6 +551,22 @@ function Notice({ text, tone, markdown }: { text: string; tone: string; markdown
   );
 }
 
+/** Quiet line after a turn: how long it took, how many tool calls, output tokens. */
+export function TurnSummary({ ms, tools, tokens }: { ms: number; tools: number; tokens: number }) {
+  const { theme, glyphs } = useUi();
+  // Whole seconds read better for a turn than tenths ("42s", not "42.0s").
+  const parts = [ms >= 10_000 && ms < 60_000 ? `${Math.round(ms / 1000)}s` : formatDuration(ms)];
+  if (tools > 0) parts.push(`${tools} tool call${tools === 1 ? '' : 's'}`);
+  if (tokens > 0) parts.push(`${formatTokens(tokens)} tokens`);
+  return (
+    <Box paddingLeft={2}>
+      <Text color={c(theme, theme.muted)}>
+        {glyphs.ok} {parts.join(` ${glyphs.bullet} `)}
+      </Text>
+    </Box>
+  );
+}
+
 function ErrorCard({ message, hint }: { message: string; hint?: string }) {
   const { theme, glyphs } = useUi();
   return (
@@ -465,17 +587,23 @@ function ErrorCard({ message, hint }: { message: string; hint?: string }) {
 export function TranscriptRow({
   item,
   model,
+  mode = 'default',
+  branch,
   verbose,
   showThinking,
 }: {
   item: TranscriptItem;
   model: string;
+  mode?: string;
+  branch?: string;
   verbose: boolean;
   showThinking: boolean;
 }) {
   switch (item.kind) {
     case 'banner':
-      return <Banner model={model} />;
+      return <Banner model={model} mode={mode} branch={branch} />;
+    case 'turn-summary':
+      return <TurnSummary ms={item.ms} tools={item.tools} tokens={item.tokens} />;
     case 'user':
       return <UserLine text={item.text} />;
     case 'assistant':
@@ -741,7 +869,7 @@ export function ApprovalDialog(props: {
   return (
     <Box
       flexDirection="column"
-      borderStyle="round"
+      borderStyle={glyphs.gutter === '│' ? 'round' : 'classic'}
       borderColor={c(theme, theme.warning)}
       paddingX={1}
       marginTop={1}
@@ -862,7 +990,7 @@ export function PromptBox({
       : 'Ask anything, / for commands, @ to attach a file';
   return (
     <Box
-      borderStyle="round"
+      borderStyle={glyphs.gutter === '│' ? 'round' : 'classic'}
       borderColor={c(theme, borderColor)}
       paddingX={1}
       width={width}
@@ -929,21 +1057,30 @@ export function CompletionList({ completion }: { completion: CompletionState }) 
 }
 
 const MODE_LABEL: Record<string, string> = {
-  default: '',
+  default: 'default',
   acceptEdits: 'accept edits',
   plan: 'plan mode',
   bypass: 'bypass permissions',
 };
 
+/** A small bar showing how full the context window is: ━━━━──── */
+export function contextGauge(pct: number, cells = 8): { filled: string; empty: string } {
+  const n = Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
+  return { filled: '━'.repeat(n), empty: '─'.repeat(cells - n) };
+}
+
 export function StatusLine(props: {
   model: string;
   mode: string;
   usage?: { contextUsed: number; contextWindow: number; tokensPerSecond?: number };
+  /** Shown as "16k ctx" until the first reply reports usage. */
+  contextWindow?: number;
   branch?: string;
   hint?: string;
   queued: number;
 }) {
   const { theme, glyphs, bp, width } = useUi();
+  const unicode = glyphs.gutter === '│';
   const pct = props.usage
     ? Math.round((props.usage.contextUsed / props.usage.contextWindow) * 100)
     : undefined;
@@ -954,54 +1091,91 @@ export function StatusLine(props: {
         ? theme.danger
         : pct >= 70
           ? theme.warning
-          : theme.muted;
+          : theme.accent;
 
-  const right: { text: string; color: string }[] = [{ text: props.model, color: theme.muted }];
-  if (pct !== undefined) right.push({ text: `ctx ${pct}%`, color: ctxColor });
-  if (bp === 'md' || bp === 'lg') {
-    if (props.usage?.tokensPerSecond)
-      right.push({ text: `${props.usage.tokensPerSecond.toFixed(0)} tok/s`, color: theme.muted });
-    if (props.usage)
-      right.push({
-        text: `${formatTokens(props.usage.contextUsed)}/${formatTokens(props.usage.contextWindow)}`,
-        color: theme.muted,
-      });
+  // Right: model · context · speed · branch, dropping detail as the terminal narrows.
+  type Part = { key: string; node: React.ReactNode; length: number };
+  const right: Part[] = [{ key: 'model', node: props.model, length: props.model.length }];
+  if (pct !== undefined) {
+    const gauge = contextGauge(pct);
+    const label = `${pct}%`;
+    right.push({
+      key: 'ctx',
+      length: (bp === 'xs' ? 0 : 9) + label.length + 4,
+      node: (
+        <>
+          <Text>ctx </Text>
+          {bp !== 'xs' && unicode && (
+            <>
+              <Text color={c(theme, ctxColor)}>{gauge.filled}</Text>
+              <Text color={c(theme, theme.border)}>{gauge.empty}</Text>
+              <Text> </Text>
+            </>
+          )}
+          <Text color={c(theme, pct >= 70 ? ctxColor : theme.muted)}>{label}</Text>
+        </>
+      ),
+    });
+  } else if (props.contextWindow) {
+    const text = `${formatTokens(props.contextWindow)} ctx`;
+    right.push({ key: 'ctx', node: text, length: text.length });
   }
-  if (bp !== 'xs' && props.branch) right.push({ text: props.branch, color: theme.muted });
+  if ((bp === 'md' || bp === 'lg') && props.usage?.tokensPerSecond) {
+    const text = `${props.usage.tokensPerSecond.toFixed(0)} tok/s`;
+    right.push({ key: 'speed', node: text, length: text.length });
+  }
+  if (bp !== 'xs' && props.branch) {
+    right.push({ key: 'branch', node: props.branch, length: props.branch.length });
+  }
 
-  const modeLabel = MODE_LABEL[props.mode] ?? props.mode;
-  const left = props.hint
-    ? props.hint
-    : modeLabel
-      ? `${modeLabel} (shift+tab to cycle)`
-      : props.queued
-        ? `${props.queued} queued`
-        : bp === 'xs'
-          ? '? /help'
-          : '/help · shift+tab mode · ctrl+o output';
-  const leftColor = props.hint
-    ? theme.warning
-    : props.mode === 'plan'
+  // Left: a transient hint, or the permission mode (always visible) and what to press.
+  const modeColor =
+    props.mode === 'plan'
       ? theme.info
       : props.mode === 'bypass'
         ? theme.danger
-        : modeLabel
+        : props.mode === 'acceptEdits'
           ? theme.warning
           : theme.muted;
-  const rightText = right.map(r => r.text).join(` ${glyphs.bullet} `);
-  const leftMax = Math.max(0, width - rightText.length - 4);
+  const separator = ` ${glyphs.bullet} `;
+  const rightLength =
+    right.reduce((n, r) => n + r.length, 0) + separator.length * (right.length - 1);
+  const leftMax = Math.max(0, width - rightLength - 4);
+  let left: React.ReactNode;
+  if (props.hint) {
+    left = <Text color={c(theme, theme.warning)}>{truncateEnd(props.hint, leftMax)}</Text>;
+  } else {
+    const mode = MODE_LABEL[props.mode] ?? props.mode;
+    const extra = props.queued
+      ? `${props.queued} queued`
+      : bp === 'xs'
+        ? '/help'
+        : `shift+tab to change${separator}/help`;
+    const extraMax = Math.max(0, leftMax - mode.length - separator.length);
+    left = (
+      <Text>
+        <Text color={c(theme, modeColor)} bold={props.mode !== 'default'}>
+          {truncateEnd(mode, leftMax)}
+        </Text>
+        {extraMax > 4 && (
+          <Text color={c(theme, props.queued ? theme.accent : theme.muted)}>
+            {separator}
+            {truncateEnd(extra, extraMax)}
+          </Text>
+        )}
+      </Text>
+    );
+  }
 
   return (
     <Box justifyContent="space-between" width={width} paddingX={1}>
-      <Text color={c(theme, leftColor)} wrap="truncate-end">
-        {truncateEnd(left, leftMax)}
-      </Text>
-      <Text>
+      {left}
+      <Text color={c(theme, theme.muted)}>
         {right.map((r, i) => (
-          <Text key={i} color={c(theme, r.color)}>
-            {i > 0 ? ` ${glyphs.bullet} ` : ''}
-            {r.text}
-          </Text>
+          <React.Fragment key={r.key}>
+            {i > 0 ? separator : ''}
+            {r.node}
+          </React.Fragment>
         ))}
       </Text>
     </Box>
@@ -1036,7 +1210,7 @@ export function PickerView(props: {
   return (
     <Box
       flexDirection="column"
-      borderStyle="round"
+      borderStyle={glyphs.gutter === '│' ? 'round' : 'classic'}
       borderColor={c(theme, theme.accent)}
       paddingX={1}
       marginTop={1}
@@ -1114,7 +1288,7 @@ export function LogScreen(props: {
   return (
     <Box
       flexDirection="column"
-      borderStyle="round"
+      borderStyle={glyphs.gutter === '│' ? 'round' : 'classic'}
       borderColor={c(theme, theme.border)}
       paddingX={1}
       marginTop={1}

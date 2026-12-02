@@ -26,7 +26,7 @@ A rewrite of the agent, tools and terminal UI. See the [documentation](docs/READ
   - Instruction files (`AGENTS.md`, `SHELLAI.md`); saved facts with search (`/memory`).
   - Automatic conversation compaction (`/compact`, `/context`), and a repository map in the prompt.
   - Saved sessions (`--continue`, `--resume`, `/resume`).
-- **Terminal UI:** rebuilt. Streaming replies, tool cards with diffs, an approval dialog, a multi-line editor with history and Home/End, command and file palettes, pickers, a status line, themes, ASCII mode, and a log viewer.
+- **Terminal UI:** rebuilt. Streaming replies, tool cards with diffs, an approval dialog, a multi-line editor with history and Home/End, command and file palettes, pickers, a status line with a context gauge, a welcome card showing model, project and mode, a short summary after each turn (time, tool calls, tokens), themes, ASCII mode, and a log viewer.
 - **Commands:** `/new`, `/clear`, `/model`, `/mode`, `/plan`, `/undo`, `/compact`, `/context`, `/usage`, `/memory`, `/init`, `/sessions`, `/resume`, `/copy`, `/export`, `/tools`, `/permissions`, `/config`, `/theme`, `/doctor`, `/trace`, `/logs`, `/mcp`, `/commands`, `/agents`, `/skills`, `/hooks`, `/jobs`.
 - **Headless mode:** `-p` with `--output-format text|json|stream-json`, `--allowed-tools`, `--mode` and `--max-turns`.
 - **Extensibility:**

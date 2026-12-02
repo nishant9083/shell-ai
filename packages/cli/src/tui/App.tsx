@@ -111,6 +111,8 @@ export function App({ controller, glyphs, version, cwd }: AppProps) {
             <TranscriptRow
               item={item}
               model={state.model}
+              mode={state.mode}
+              branch={state.branch}
               verbose={state.verbose}
               showThinking={state.showThinking}
             />
@@ -163,6 +165,7 @@ export function App({ controller, glyphs, version, cwd }: AppProps) {
               model={state.model}
               mode={state.mode}
               usage={state.usage}
+              contextWindow={state.contextWindow}
               branch={state.branch}
               hint={state.hint}
               queued={state.queued.length}

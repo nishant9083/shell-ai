@@ -224,7 +224,9 @@ export class TuiController {
   /** One-time checks shown after the UI starts: weak model setup, missing AGENTS.md. */
   async startupChecks(): Promise<void> {
     try {
-      const info = await this.options.adapter.getAgent().getModelInfo();
+      const agent = this.options.adapter.getAgent();
+      const info = await agent.getModelInfo();
+      this.set({ contextWindow: agent.getContextWindow() });
       if (!info.capabilities.tools) {
         this.notice(
           `${info.name} has no native tool calling, so Shell AI uses a text protocol. A tool-capable model (for example qwen3) gives better results; switch with /model.`,
@@ -254,10 +256,7 @@ export class TuiController {
       );
     }
     if (discoverInstructions().filter(f => f.scope === 'project').length === 0) {
-      this.notice(
-        'Tip: run /init to create an AGENTS.md that teaches the agent about this project.',
-        'info'
-      );
+      this.notice('Run /init so the agent learns how to build and test this project.', 'tip');
     }
   }
 
@@ -282,7 +281,7 @@ export class TuiController {
 
   private notice(
     text: string,
-    tone: 'info' | 'success' | 'warn' | 'error' = 'info',
+    tone: 'info' | 'success' | 'warn' | 'error' | 'tip' = 'info',
     markdown = false
   ): void {
     this.dispatch({ type: 'notice', text, tone, markdown });

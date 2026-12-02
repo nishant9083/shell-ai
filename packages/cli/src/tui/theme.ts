@@ -1,3 +1,5 @@
+import * as os from 'os';
+
 /**
  * Design tokens: semantic colors, glyphs and breakpoints. Components use these names,
  * never raw colors or symbols, so themes and ASCII mode work everywhere.
@@ -125,13 +127,14 @@ const UNICODE: Glyphs = {
   ok: '✓',
   fail: '✗',
   denied: '⊘',
-  warn: '⚠',
-  info: 'ℹ',
+  // Not ⚠ or ℹ: many fonts draw those as colored emoji with a different width.
+  warn: '▲',
+  info: '•',
   cursorBar: '▍',
   gutter: '│',
-  todo: '☐',
+  todo: '○',
   todoActive: '◐',
-  todoDone: '☑',
+  todoDone: '✓',
   arrow: '→',
   ellipsis: '…',
   bullet: '·',
@@ -159,22 +162,19 @@ const ASCII: Glyphs = {
   spinner: ['-', '\\', '|', '/'],
 };
 
-/** Unicode unless the terminal is known not to render it (or --ascii / SHELL_AI_ASCII). */
+/**
+ * Unicode symbols unless turned off (--ascii, SHELL_AI_ASCII=1, TERM=dumb) or on a
+ * Windows older than 10. Every Windows 10+ console draws the symbols used here (box
+ * drawing, arrows, check marks), whichever terminal hosts it.
+ */
 export function useUnicode(
   env: NodeJS.ProcessEnv = process.env,
-  platform = process.platform
+  platform: string = process.platform,
+  release: string = os.release()
 ): boolean {
   if (env.SHELL_AI_ASCII === '1' || env.TERM === 'dumb') return false;
   if (platform !== 'win32') return true;
-  // Legacy Windows console hosts mangle many symbols; modern hosts set one of these.
-  return Boolean(
-    env.WT_SESSION ||
-      env.TERM_PROGRAM ||
-      env.ConEmuANSI === 'ON' ||
-      env.TERM ||
-      env.VSCODE_PID ||
-      env.ALACRITTY_LOG
-  );
+  return Number.parseInt(release.split('.')[0], 10) >= 10;
 }
 
 export function resolveGlyphs(unicode = useUnicode()): Glyphs {

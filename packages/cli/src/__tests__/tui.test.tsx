@@ -21,8 +21,11 @@ import {
   planLiveRegion,
   UiContext,
   makeUi,
+  Banner,
+  TurnSummary,
+  contextGauge,
 } from '../tui/components.js';
-import { resolveGlyphs, resolveTheme, breakpointFor } from '../tui/theme.js';
+import { resolveGlyphs, resolveTheme, breakpointFor, useUnicode } from '../tui/theme.js';
 
 const type = (state: EditorState, data: string) =>
   parseKeys(data).reduce((s, k) => applyKey(s, k).state, state);
@@ -192,7 +195,7 @@ describe('store reducer', () => {
     expect(s.running).toHaveLength(0);
     s = reducer(s, { type: 'agent', event: { type: 'done', reason: 'complete' } });
     expect(s.busy).toBe(false);
-    expect(s.items.map(i => i.kind)).toEqual(['banner', 'assistant', 'tool']);
+    expect(s.items.map(i => i.kind)).toEqual(['banner', 'assistant', 'tool', 'turn-summary']);
   });
 
   it('marks interrupted tools and notes the interruption', () => {
@@ -402,11 +405,41 @@ describe('components', () => {
       <StatusLine model="qwen3.5:9b" mode="default" usage={{ contextUsed: 6000, contextWindow: 16384, tokensPerSecond: 32 }} branch="main" queued={0} />
     );
     expect(frame).toContain('qwen3.5:9b');
-    expect(frame).toContain('ctx 37%');
+    expect(frame).toMatch(/ctx (━+─+ )?37%/);
     if (width >= 100) expect(frame).toContain('32 tok/s');
     else expect(frame).not.toContain('tok/s');
     if (width < 60) expect(frame).not.toContain('main');
     for (const line of frame.split('\n')) expect(line.length).toBeLessThanOrEqual(width);
+  });
+
+  it.each(widths)('welcome banner fits %i columns', width => {
+    const frame = at(width, <Banner model="qwen3.5:9b" mode="plan" branch="main" />);
+    expect(frame).toContain('qwen3.5:9b');
+    expect(frame).toContain('plan');
+    for (const line of frame.split('\n')) expect(line.length).toBeLessThanOrEqual(width);
+  });
+
+  it('turn summary reports time, tools and tokens', () => {
+    const frame = at(80, <TurnSummary ms={42000} tools={6} tokens={1234} />);
+    expect(frame).toContain('42s');
+    expect(frame).toContain('6 tool calls');
+    expect(frame).toContain('1.2k tokens');
+  });
+
+  it('context gauge fills in proportion', () => {
+    expect(contextGauge(0)).toEqual({ filled: '', empty: '────────' });
+    expect(contextGauge(50)).toEqual({ filled: '━━━━', empty: '────' });
+    expect(contextGauge(140).filled).toBe('━━━━━━━━');
+  });
+
+  it('status line shows the context size before the first reply', () => {
+    expect(at(80, <StatusLine model="m" mode="plan" contextWindow={16384} queued={0} />)).toMatch(/plan mode[\s\S]*16k ctx/);
+  });
+
+  it('uses Unicode on modern Windows and ASCII when asked', () => {
+    expect(useUnicode({}, 'win32', '10.0.26300')).toBe(true);
+    expect(useUnicode({}, 'win32', '6.1.7601')).toBe(false);
+    expect(useUnicode({ SHELL_AI_ASCII: '1' }, 'linux')).toBe(false);
   });
 
   it.each(widths)('tool card fits %i columns', width => {
