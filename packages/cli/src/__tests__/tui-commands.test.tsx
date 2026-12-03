@@ -170,6 +170,29 @@ describe('markdown lists', () => {
     expect(lines.some(l => /^ {2}• nested/.test(l))).toBe(true);
     expect(plain).not.toMatch(/^\s*\* /m);
   });
+
+  it('renders bold, code and links inside list items', async () => {
+    const { renderMarkdown } = await import('../tui/markdown.js');
+    const md =
+      '- **GitHub**: [aider](https://github.com/Aider-AI/aider)\n- **Install**: `pip install x`\n  - nested *word*';
+    // eslint-disable-next-line no-control-regex
+    const plain = renderMarkdown(md, 100).replace(/\x1b\[[0-9;]*m/g, '');
+    expect(plain).not.toMatch(/\*\*|`|\]\(/);
+    expect(plain).toContain('• GitHub: aider');
+    expect(plain).toContain('• Install: pip install x');
+    expect(plain).toContain('  • nested word');
+  });
+
+  it('keeps nested and loose lists free of blank lines between items', async () => {
+    const { tidyLists } = await import('../tui/markdown.js');
+    // marked-terminal's colour output for a nested list: each blank line between items is
+    // indented and holds a reset code. A truly empty line ends the list and must stay.
+    const R = '\u001b[0m';
+    const rendered = `  * ${R}Features:\n      * ${R}one${R}\n        ${R}\n      * ${R}two${R}\n  * ${R}Install${R}\n\n${R}After the list.${R}`;
+    // eslint-disable-next-line no-control-regex
+    const plain = tidyLists(rendered).replace(/\x1b\[[0-9;]*m/g, '');
+    expect(plain).toBe('• Features:\n  • one\n  • two\n• Install\n\nAfter the list.');
+  });
 });
 
 describe('command helpers', () => {

@@ -23,6 +23,19 @@ function rendererFor(width: number): Marked {
         emoji: false,
       }) as any
     );
+    // marked-terminal returns a list item's text verbatim, so **bold**, `code` and links
+    // inside tight list items showed as raw Markdown. A block text token carries its
+    // inline tokens; render those, as marked's own renderer does.
+    marked.use({
+      renderer: {
+        text(this: any, token: any) {
+          if (token && typeof token === 'object' && Array.isArray(token.tokens)) {
+            return this.parser.parseInline(token.tokens);
+          }
+          return false;
+        },
+      },
+    });
     renderers.set(width, marked);
   }
   return marked;
@@ -41,7 +54,16 @@ export function setListBullet(symbol: string): void {
  * to "  • text" and pull wrapped continuation lines in to match.
  */
 export function tidyLists(rendered: string): string {
-  const lines = rendered.split('\n');
+  // eslint-disable-next-line no-control-regex
+  const plainOf = (l: string) => l.replace(/\x1b\[[0-9;]*m/g, '');
+  const isItem = (l: string | undefined) => l !== undefined && /^ *(\* |\d+\. )/.test(plainOf(l));
+  // Nested and "loose" lists come out with an indented blank line between items; drop it
+  // to keep lists tight. A truly empty line separates blocks and stays.
+  const lines = rendered.split('\n').filter((line, i, all) => {
+    const plain = plainOf(line);
+    const insideList = plain !== '' && plain.trim() === '';
+    return !(insideList && isItem(all[i + 1]));
+  });
   let shift = 0;
   return lines
     .map(line => {
