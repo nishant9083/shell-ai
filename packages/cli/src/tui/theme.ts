@@ -24,6 +24,8 @@ export interface Theme {
   warning: string;
   danger: string;
   info: string;
+  /** Tool names in the transcript (Read, Run, Edit…), so tool calls stand apart from replies. */
+  tool: string;
   diffAdd: string;
   diffDel: string;
   border: string;
@@ -42,6 +44,7 @@ const DARK: Theme = {
   warning: 'yellow',
   danger: 'red',
   info: 'blue',
+  tool: 'magentaBright',
   diffAdd: 'green',
   diffDel: 'red',
   border: 'gray',
@@ -53,6 +56,7 @@ const LIGHT: Theme = {
   name: 'light',
   accent: 'blue',
   user: 'blue',
+  tool: 'magenta',
   muted: 'gray',
 };
 
@@ -78,6 +82,7 @@ const MONO: Theme = {
   warning: '',
   danger: '',
   info: '',
+  tool: '',
   diffAdd: '',
   diffDel: '',
   border: '',

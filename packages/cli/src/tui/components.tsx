@@ -425,7 +425,7 @@ export function ToolCard({
           ? theme.danger
           : theme.accent;
   const meta = bp === 'xs' ? '' : toolMeta(tool);
-  const targetWidth = Math.max(10, width - verb.length - meta.length - 8);
+  const targetWidth = Math.max(10, width - verb.length - meta.length - 10);
   const display = tool.display as
     | { before?: string | null; after?: string; path?: string }
     | undefined;
@@ -492,12 +492,21 @@ export function ToolCard({
             <Spinner color={c(theme, theme.accent)} />
           )}
         </Box>
-        <Text bold>{verb} </Text>
-        <Text color={c(theme, theme.text)} wrap="truncate-end">
-          {tool.name === 'shell' || tool.name === 'web_fetch'
-            ? truncateEnd(target, targetWidth)
-            : truncateMiddle(target, targetWidth)}
+        {/* Drawn as a call, Verb(target), in the tool colour, so it never reads as prose. */}
+        <Text bold color={c(theme, theme.tool)}>
+          {verb}
         </Text>
+        {target ? (
+          <Text wrap="truncate-end">
+            <Text color={c(theme, theme.muted)}>(</Text>
+            <Text color={c(theme, theme.text)}>
+              {tool.name === 'shell' || tool.name === 'web_fetch'
+                ? truncateEnd(target, targetWidth)
+                : truncateMiddle(target, targetWidth)}
+            </Text>
+            <Text color={c(theme, theme.muted)}>)</Text>
+          </Text>
+        ) : null}
         {meta && (
           <Text color={c(theme, theme.muted)}>
             {' '}

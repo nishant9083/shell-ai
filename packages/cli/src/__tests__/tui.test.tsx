@@ -500,7 +500,7 @@ describe('components', () => {
       display: { lines: 70 },
     };
     const compact = at(width, <ToolCard verbose={false} tool={tool} />);
-    expect(compact).toContain('Read src');
+    expect(compact).toContain('Read(src');
     expect(compact).not.toContain('line 1');
 
     const frame = at(width, <ToolCard verbose tool={tool} />);
