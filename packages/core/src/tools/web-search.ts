@@ -509,17 +509,38 @@ async function fetchPageContent(url: string): Promise<string> {
   }
 }
 
+/**
+ * Wikimedia refuses requests (HTTP 403) without a descriptive User-Agent that names the
+ * client and how to reach its maintainers: https://meta.wikimedia.org/wiki/User-Agent_policy
+ */
+const WIKIMEDIA_HEADERS = {
+  'User-Agent': 'shell-ai/2.0 (https://github.com/nishant9083/shell-ai; terminal coding assistant)',
+  'Api-User-Agent': 'shell-ai/2.0 (https://github.com/nishant9083/shell-ai)',
+  Accept: 'application/json',
+};
+
 export const WikipediaSearchTool = defineEnvelopeTool({
   kind: 'network',
   name: 'wikipedia_search',
   description: 'Search Wikipedia for information about a topic',
   schema: z.object({
-    query: z.string().min(2).max(100).describe('The search query or topic'),
-    language: z.string().min(2).max(2).describe('Wikipedia language code (e.g., "en", "es", "fr")'),
-    limit: z.number().min(1).max(100).describe('Maximum number of results to return'),
+    query: z.string().min(2).max(300).describe('The search query or topic'),
+    language: z
+      .string()
+      .regex(/^[a-z]{2,3}(-[a-z]+)?$/, 'a Wikipedia language code such as "en" or "zh-yue"')
+      .default('en')
+      .describe('Wikipedia language code (e.g., "en", "es", "fr"). Default "en".'),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(20)
+      .default(5)
+      .describe('Maximum number of results (default 5)'),
     fetchFullArticle: z
       .boolean()
-      .describe('Fetch and include the full content of the first matching article'),
+      .default(false)
+      .describe('Also fetch the introduction of the first matching article'),
   }),
 
   func: async (params: Record<string, unknown>) => {
@@ -538,6 +559,7 @@ export const WikipediaSearchTool = defineEnvelopeTool({
 
       // First, search for matching articles
       const searchResponse = await httpGet(searchUrl, {
+        headers: WIKIMEDIA_HEADERS,
         params: {
           action: 'query',
           list: 'search',
@@ -551,7 +573,7 @@ export const WikipediaSearchTool = defineEnvelopeTool({
       });
 
       const searchData = searchResponse.data;
-      const searchResults = searchData.query.search || [];
+      const searchResults = searchData?.query?.search || [];
 
       if (searchResults.length === 0) {
         return {
@@ -582,6 +604,7 @@ export const WikipediaSearchTool = defineEnvelopeTool({
           const pageId = results[0].pageId;
 
           const contentResponse = await httpGet(searchUrl, {
+            headers: WIKIMEDIA_HEADERS,
             params: {
               action: 'query',
               prop: 'extracts|info|categories',
