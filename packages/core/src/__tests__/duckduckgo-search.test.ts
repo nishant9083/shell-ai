@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  WebSearchTool,
-  duckDuckGoResultUrl,
-  isDuckDuckGoBlocked,
-  parseDuckDuckGoHtml,
-} from '../tools/web-search.js';
+const get = vi.fn();
+vi.mock('axios', () => ({ default: { get } }));
+
+const { WebSearchTool, duckDuckGoResultUrl, isDuckDuckGoBlocked, parseDuckDuckGoHtml } = await import(
+  '../tools/web-search.js'
+);
+
+// One Bing result, its link wrapped in the click-tracking redirect.
+const BING_PAGE = `<html><body><ol id="b_results"><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&&p=1&u=a1aHR0cHM6Ly9vbGxhbWEuY29tLw&ntb=1">Ollama</a></h2><div class="b_caption"><p>Run models locally.</p></div></li></ol></body></html>`;
 
 // Shape of html.duckduckgo.com results: an ad, two organic results, links via /l/?uddg=.
 const PAGE = `<!DOCTYPE html><html><body><div class="results">
@@ -24,7 +27,9 @@ const PAGE = `<!DOCTYPE html><html><body><div class="results">
 </div></body></html>`;
 
 describe('DuckDuckGo search', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    get.mockReset();
+  });
 
   it('unwraps redirect links and drops ads', () => {
     expect(duckDuckGoResultUrl('//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.com%2Fp%3Fq%3D1&amp;rut=z')).toBe(
@@ -54,27 +59,54 @@ describe('DuckDuckGo search', () => {
     expect(isDuckDuckGoBlocked(200, PAGE)).toBe(false);
   });
 
-  it('needs only a query and defaults to DuckDuckGo', () => {
+  it('needs only a query; there is no engine argument', () => {
     expect(WebSearchTool.parameters.required).toEqual(['query']);
+    expect(WebSearchTool.parameters.properties).not.toHaveProperty('engine');
     expect(WebSearchTool.validate({ query: 'x' }).ok).toBe(true);
   });
 
-  it('reports a block as an error instead of an empty success', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('<div class="anomaly-modal"></div>', { status: 202 }));
-    vi.stubGlobal('fetch', fetchMock);
-    const result = await WebSearchTool.run({ query: 'ollama tool calling' }, {} as never);
-    expect(result.ok).toBe(false);
-    expect(result.content).toMatch(/DuckDuckGo did not return results \(HTTP 202/);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toMatch(/^https:\/\/html\.duckduckgo\.com\/html\/\?q=ollama\+tool\+calling/);
-    expect(init.headers['User-Agent']).toMatch(/^shell-ai\//);
-  });
-
-  it('returns parsed results from a normal page', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(PAGE, { status: 200 })));
-    const result = await WebSearchTool.run({ query: 'ollama', engine: 'duckduckgo', numResults: 3 }, {} as never);
+  it('uses DuckDuckGo first, with the shared User-Agent', async () => {
+    get.mockResolvedValue({ status: 200, data: PAGE });
+    const result = await WebSearchTool.run({ query: 'ollama tool calling', numResults: 3 }, {} as never);
     expect(result.ok).toBe(true);
     expect(result.content).toContain('https://ollama.com/blog/tool-support');
     expect(result.content).not.toContain('Sponsored');
+    expect(get).toHaveBeenCalledTimes(1);
+    const [url, config] = get.mock.calls[0];
+    expect(url).toMatch(/^https:\/\/html\.duckduckgo\.com\/html\/\?q=ollama\+tool\+calling/);
+    expect(config.headers['User-Agent']).toMatch(/^shell-ai\/\S+ \(https:\/\/github\.com\//);
+  });
+
+  it('falls back to Bing when DuckDuckGo is rate limiting', async () => {
+    get.mockImplementation(async (url: string) =>
+      url.includes('duckduckgo')
+        ? { status: 202, data: '<div class="anomaly-modal"></div>' }
+        : { status: 200, data: BING_PAGE }
+    );
+    const result = await WebSearchTool.run({ query: 'ollama' }, {} as never);
+    expect(result.ok).toBe(true);
+    expect(result.content).toContain('https://ollama.com/');
+    expect(result.content).toContain('"source": "bing"');
+    expect(get.mock.calls.map(([u]) => new URL(u).hostname)).toEqual(['html.duckduckgo.com', 'www.bing.com']);
+    for (const [, config] of get.mock.calls) expect(config.headers['User-Agent']).toMatch(/^shell-ai\//);
+  });
+
+  it('tries Google last and explains every failure when all engines fail', async () => {
+    get.mockImplementation(async (url: string) => {
+      if (url.includes('duckduckgo')) return { status: 202, data: '<div class="anomaly-modal"></div>' };
+      if (url.includes('bing')) throw new Error('timeout of 10000ms exceeded');
+      return { status: 200, data: '<html><noscript>enable JavaScript</noscript></html>' };
+    });
+    const result = await WebSearchTool.run({ query: 'ollama' }, {} as never);
+    expect(result.ok).toBe(false);
+    expect(result.content).toContain('Web search found nothing for "ollama"');
+    expect(result.content).toContain('DuckDuckGo: DuckDuckGo did not return results (HTTP 202');
+    expect(result.content).toContain('Bing: Bing search failed: timeout of 10000ms exceeded');
+    expect(result.content).toContain('Google: no results');
+    expect(get.mock.calls.map(([u]) => new URL(u).hostname)).toEqual([
+      'html.duckduckgo.com',
+      'www.bing.com',
+      'www.google.com',
+    ]);
   });
 });

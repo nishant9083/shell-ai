@@ -42,6 +42,11 @@ Each problem it finds comes with a suggested fix.
 - The first request after loading a model is slower while Ollama loads it into memory.
 - A smaller `models.fast` model speeds up summaries and subagents.
 
+**Web search finds nothing**
+- `web_search` tries DuckDuckGo, then Bing, then Google, and the error lists what each one returned.
+- "DuckDuckGo did not return results (HTTP 202 …)" means DuckDuckGo is rate limiting after many searches in a short time. Wait a minute and try again.
+- Google needs JavaScript and rarely returns results to tools; it is only the last fallback.
+
 ## Terminal
 
 **Symbols look wrong (boxes, question marks)**

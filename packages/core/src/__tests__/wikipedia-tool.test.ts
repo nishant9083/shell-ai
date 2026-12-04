@@ -6,7 +6,9 @@ vi.mock('axios', () => ({ default: { get } }));
 const { WikipediaSearchTool } = await import('../tools/web-search.js');
 
 describe('wikipedia_search', () => {
-  beforeEach(() => get.mockReset());
+  beforeEach(() => {
+    get.mockReset();
+  });
 
   it('needs only a query; the other fields have defaults', () => {
     expect(WikipediaSearchTool.parameters.required).toEqual(['query']);

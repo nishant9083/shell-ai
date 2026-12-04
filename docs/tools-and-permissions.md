@@ -18,7 +18,8 @@
 | `task` | Hand a self-contained job to a subagent | No (its own tool calls are checked) |
 | `skill` | Load a skill's instructions | No |
 | `web_fetch` | Fetch a URL as Markdown | Yes |
-| `web_search` / `wikipedia_search` | Search the web or Wikipedia | Yes |
+| `web_search` | Search the web: tries DuckDuckGo, then Bing, then Google, and says why if none answer | Yes |
+| `wikipedia_search` | Search Wikipedia, optionally with the article introduction | Yes |
 | `memory_add` / `memory_search` / `memory_list` / `memory_delete` | Facts kept across sessions | No |
 | `semantic_search` | Find code by meaning (only when an embedding model is configured) | No |
 | `mcp__<server>__<tool>` | Tools from MCP servers | Yes, unless the server marks the tool read-only |

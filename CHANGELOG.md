@@ -49,6 +49,8 @@ A rewrite of the agent, tools and terminal UI. See the [documentation](docs/READ
 - Automatic compaction no longer re-runs a summary on every step when it cannot shrink the conversation. Token counts are no longer hidden in logs and `/trace`. The light theme no longer hides text on dark terminals.
 - The terminal no longer shakes, and scrollback no longer jumps, while the agent works: the live area at the bottom is kept shorter than the terminal.
 - The agent keeps its helper scripts in the session scratch folder instead of your project.
+- `wikipedia_search` no longer fails with HTTP 403: it sends the descriptive User-Agent Wikimedia requires, and needs only a query.
+- `web_search` returns results again. It sends an honest User-Agent (DuckDuckGo served its bot check to the old fake browser one), tries DuckDuckGo, then Bing, then Google, and returns an error explaining each engine's failure instead of an empty result. Result links point to the real pages instead of search-engine redirects. The `engine` argument was removed.
 
 ### Contributors
 - **Nishant Verma**: author and maintainer; direction, design decisions and testing of the 2.0 release.

@@ -40,12 +40,6 @@ export const WebSearchTool = defineEnvelopeTool({
   description: 'Search the web. Returns titles, URLs and snippets; use web_fetch to read a result.',
   schema: z.object({
     query: z.string().min(1).describe('The search query'),
-    engine: z
-      .enum(['duckduckgo', 'bing', 'google'])
-      .default('duckduckgo')
-      .describe(
-        'Search engine (default duckduckgo). google needs JavaScript and usually returns nothing.'
-      ),
     numResults: z
       .number()
       .int()
@@ -78,7 +72,6 @@ export const WebSearchTool = defineEnvelopeTool({
   func: async (params: Record<string, unknown>) => {
     const {
       query,
-      engine = 'duckduckgo',
       numResults = 5,
       safeSearch = true,
       timeRange = 'any',
@@ -96,96 +89,107 @@ export const WebSearchTool = defineEnvelopeTool({
       };
     }
 
-    try {
-      const startTime = Date.now();
-      let searchResults: WebSearchResponse;
-
-      switch (engine) {
-        case 'google':
-          searchResults = await searchGoogle(
-            query as string,
-            numResults as number,
+    const q = query;
+    const n = numResults as number;
+    const s = site as string | undefined;
+    // Tried in order; the next engine is used when one fails or finds nothing.
+    const engines: Array<[string, () => Promise<WebSearchResponse>]> = [
+      [
+        'DuckDuckGo',
+        () => searchDuckDuckGo(q, n, safeSearch as boolean, region as string, type as string, s),
+      ],
+      [
+        'Bing',
+        () =>
+          searchBing(
+            q,
+            n,
             safeSearch as boolean,
             timeRange as string,
             region as string,
             type as string,
-            site as string
-          );
-          break;
-        case 'duckduckgo':
-          searchResults = await searchDuckDuckGo(
-            query as string,
-            numResults as number,
-            safeSearch as boolean,
-            region as string,
-            type as string,
-            site as string
-          );
-          break;
-        case 'bing':
-          searchResults = await searchBing(
-            query as string,
-            numResults as number,
+            s
+          ),
+      ],
+      [
+        'Google',
+        () =>
+          searchGoogle(
+            q,
+            n,
             safeSearch as boolean,
             timeRange as string,
             region as string,
             type as string,
-            site as string
-          );
+            s
+          ),
+      ],
+    ];
+
+    const startTime = Date.now();
+    const failures: string[] = [];
+    let searchResults: WebSearchResponse | undefined;
+    for (const [name, search] of engines) {
+      try {
+        const response = await search();
+        if (response.results.length > 0) {
+          searchResults = response;
           break;
-        default:
-          return { success: false, data: undefined, error: `Unsupported search engine: ${engine}` };
-      }
-
-      searchResults.searchTime = Date.now() - startTime;
-
-      // Fetch full content of the first result if requested
-      if (fetchFullContent && searchResults.results.length > 0) {
-        try {
-          const firstResult = searchResults.results[0];
-          const fullContent = await fetchPageContent(firstResult.url);
-
-          return {
-            success: true,
-            data: {
-              ...searchResults,
-              fullContent: {
-                url: firstResult.url,
-                title: firstResult.title,
-                content: fullContent,
-              },
-            },
-          };
-        } catch (error) {
-          // If fetching full content fails, return just the search results
-          return {
-            success: true,
-            data: searchResults,
-            error: `Failed to fetch full content: ${error instanceof Error ? error.message : 'Unknown error'}`,
-          };
         }
+        failures.push(`${name}: no results`);
+      } catch (error) {
+        failures.push(`${name}: ${error instanceof Error ? error.message : 'unknown error'}`);
       }
+    }
 
-      return { success: true, data: searchResults };
-    } catch (error) {
+    if (!searchResults) {
       return {
         success: false,
         data: undefined,
-        error: `Web search failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        error: `Web search found nothing for "${q}". ${failures.join('; ')}. Try a different query, or try again in a minute if a search engine is rate limiting.`,
       };
     }
+
+    searchResults.searchTime = Date.now() - startTime;
+
+    // Fetch full content of the first result if requested
+    if (fetchFullContent) {
+      try {
+        const firstResult = searchResults.results[0];
+        const fullContent = await fetchPageContent(firstResult.url);
+
+        return {
+          success: true,
+          data: {
+            ...searchResults,
+            fullContent: {
+              url: firstResult.url,
+              title: firstResult.title,
+              content: fullContent,
+            },
+          },
+        };
+      } catch (error) {
+        // If fetching full content fails, return just the search results
+        return {
+          success: true,
+          data: searchResults,
+          error: `Failed to fetch full content: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        };
+      }
+    }
+
+    return { success: true, data: searchResults };
   },
 });
 
-const USER_AGENTS = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.110 Safari/537.36',
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.1 Safari/605.1.15',
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.110 Safari/537.36',
-];
-
-function getRandomUserAgent(): string {
-  return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-}
+/**
+ * One User-Agent for every request these tools make. Search engines answer it
+ * (DuckDuckGo serves its bot check to outdated browser strings), and Wikimedia requires
+ * a descriptive one: https://meta.wikimedia.org/wiki/User-Agent_policy
+ */
+const USER_AGENT =
+  'shell-ai/2.0 (https://github.com/nishant9083/shell-ai; terminal coding assistant)';
 
 async function searchGoogle(
   query: string,
@@ -242,7 +246,7 @@ async function searchGoogle(
   try {
     const response = await httpGet(searchUrl, {
       headers: {
-        'User-Agent': getRandomUserAgent(),
+        'User-Agent': USER_AGENT,
         Accept: 'text/html',
         'Accept-Language': 'en-US,en;q=0.9',
       },
@@ -295,14 +299,6 @@ async function searchGoogle(
     );
   }
 }
-
-/**
- * DuckDuckGo answers an honest User-Agent; an outdated browser string (as the other
- * engines here send) gets its bot check instead. It still rate limits bursts.
- */
-const DDG_USER_AGENT =
-  'shell-ai/2.0 (https://github.com/nishant9083/shell-ai; terminal coding assistant)';
-const DDG_TIMEOUT_MS = 10_000;
 
 /** Result links go through DuckDuckGo's redirect (//duckduckgo.com/l/?uddg=<url>); unwrap them. */
 export function duckDuckGoResultUrl(href: string): string | undefined {
@@ -363,18 +359,39 @@ async function searchDuckDuckGo(
   // kl takes region-language pairs such as "us-en" or "de-de"; a bare "us" is ignored.
   if (/^[a-z]{2}-[a-z]{2}$/i.test(region)) params.set('kl', region.toLowerCase());
 
-  const res = await fetch(`https://html.duckduckgo.com/html/?${params}`, {
-    signal: AbortSignal.timeout(DDG_TIMEOUT_MS),
-    headers: { 'User-Agent': DDG_USER_AGENT, 'Accept-Language': 'en-US,en;q=0.8' },
+  // DuckDuckGo still rate limits bursts, answering with its bot check page (HTTP 202).
+  const response = await httpGet(`https://html.duckduckgo.com/html/?${params}`, {
+    headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'en-US,en;q=0.9' },
+    timeout: 10000,
+    responseType: 'text',
+    validateStatus: () => true,
   });
-  const html = await res.text();
-  if (isDuckDuckGoBlocked(res.status, html)) {
+  const html = String(response.data);
+  if (isDuckDuckGoBlocked(response.status, html)) {
     throw new Error(
-      `DuckDuckGo did not return results (HTTP ${res.status}; it is probably rate limiting). Wait a minute and try again, or use engine "bing".`
+      `DuckDuckGo did not return results (HTTP ${response.status}; it is probably rate limiting)`
     );
   }
   const results = await parseDuckDuckGoHtml(html, numResults, type);
   return { query, results, totalResults: results.length, searchTime: 0 };
+}
+
+/**
+ * Bing wraps result links in a click-tracking redirect:
+ * https://www.bing.com/ck/a?!&&p=…&u=a1<base64url of the real URL>&ntb=1
+ * Return the real URL; links that are not wrapped (or cannot be decoded) are returned as-is.
+ */
+export function bingResultUrl(href: string): string {
+  try {
+    const url = new URL(href);
+    if (!/(^|\.)bing\.com$/.test(url.hostname) || !url.pathname.startsWith('/ck/')) return href;
+    const u = url.searchParams.get('u');
+    if (!u || !u.startsWith('a1')) return href;
+    const decoded = Buffer.from(u.slice(2), 'base64url').toString('utf8');
+    return /^https?:\/\//.test(decoded) ? decoded : href;
+  } catch {
+    return href;
+  }
 }
 
 async function searchBing(
@@ -422,7 +439,7 @@ async function searchBing(
   try {
     const response = await httpGet(searchUrl, {
       headers: {
-        'User-Agent': getRandomUserAgent(),
+        'User-Agent': USER_AGENT,
         Accept: 'text/html',
         'Accept-Language': 'en-US,en;q=0.9',
       },
@@ -441,7 +458,7 @@ async function searchBing(
       const snippetElement = $(element).find('.b_caption p');
 
       const title = titleElement.text().trim();
-      const url = titleElement.find('a').attr('href') || '';
+      const url = bingResultUrl(titleElement.find('a').attr('href') || '');
       // const displayUrl = linkElement.text().trim();
       const snippet = snippetElement.text().trim();
 
@@ -481,7 +498,7 @@ async function fetchPageContent(url: string): Promise<string> {
   try {
     const response = await httpGet(url, {
       headers: {
-        'User-Agent': getRandomUserAgent(),
+        'User-Agent': USER_AGENT,
         Accept: 'text/html',
         'Accept-Language': 'en-US,en;q=0.9',
       },
@@ -526,13 +543,9 @@ async function fetchPageContent(url: string): Promise<string> {
   }
 }
 
-/**
- * Wikimedia refuses requests (HTTP 403) without a descriptive User-Agent that names the
- * client and how to reach its maintainers: https://meta.wikimedia.org/wiki/User-Agent_policy
- */
+/** Wikimedia refuses requests (HTTP 403) without a descriptive User-Agent (see USER_AGENT). */
 const WIKIMEDIA_HEADERS = {
-  'User-Agent': 'shell-ai/2.0 (https://github.com/nishant9083/shell-ai; terminal coding assistant)',
-  'Api-User-Agent': 'shell-ai/2.0 (https://github.com/nishant9083/shell-ai)',
+  'User-Agent': USER_AGENT,
   Accept: 'application/json',
 };
 
