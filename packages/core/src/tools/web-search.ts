@@ -37,11 +37,22 @@ export interface WebSearchResponse {
 export const WebSearchTool = defineEnvelopeTool({
   kind: 'network',
   name: 'web_search',
-  description: 'Search the web for information using various search engines',
+  description: 'Search the web. Returns titles, URLs and snippets; use web_fetch to read a result.',
   schema: z.object({
     query: z.string().min(1).describe('The search query'),
-    engine: z.enum(['google', 'duckduckgo', 'bing']).describe('Search engine to use'),
-    numResults: z.number().min(1).default(10).describe('Number of results to return'),
+    engine: z
+      .enum(['duckduckgo', 'bing', 'google'])
+      .default('duckduckgo')
+      .describe(
+        'Search engine (default duckduckgo). google needs JavaScript and usually returns nothing.'
+      ),
+    numResults: z
+      .number()
+      .int()
+      .min(1)
+      .max(20)
+      .default(5)
+      .describe('Number of results (default 5)'),
     safeSearch: z.boolean().default(true).describe('Enable safe search filtering'),
     timeRange: z
       .enum(['any', 'day', 'week', 'month', 'year'])
@@ -55,7 +66,10 @@ export const WebSearchTool = defineEnvelopeTool({
       .enum(['web', 'news', 'image', 'video'])
       .default('web')
       .describe('Type of search results to return'),
-    site: z.string().describe('Limit search to specific website domain (e.g., "example.com")'),
+    site: z
+      .string()
+      .optional()
+      .describe('Limit search to one website domain (e.g., "example.com")'),
     fetchFullContent: z
       .boolean()
       .default(false)
@@ -64,8 +78,8 @@ export const WebSearchTool = defineEnvelopeTool({
   func: async (params: Record<string, unknown>) => {
     const {
       query,
-      engine = 'google',
-      numResults = 2,
+      engine = 'duckduckgo',
+      numResults = 5,
       safeSearch = true,
       timeRange = 'any',
       region = 'us',
@@ -282,6 +296,60 @@ async function searchGoogle(
   }
 }
 
+/**
+ * DuckDuckGo answers an honest User-Agent; an outdated browser string (as the other
+ * engines here send) gets its bot check instead. It still rate limits bursts.
+ */
+const DDG_USER_AGENT =
+  'shell-ai/2.0 (https://github.com/nishant9083/shell-ai; terminal coding assistant)';
+const DDG_TIMEOUT_MS = 10_000;
+
+/** Result links go through DuckDuckGo's redirect (//duckduckgo.com/l/?uddg=<url>); unwrap them. */
+export function duckDuckGoResultUrl(href: string): string | undefined {
+  const raw = href.replace(/&amp;/g, '&');
+  try {
+    const url = new URL(raw, 'https://duckduckgo.com');
+    const target = url.searchParams.get('uddg');
+    if (target) return target;
+    // Ads link to duckduckgo.com/y.js; anything else on duckduckgo.com is not a result.
+    if (url.hostname.endsWith('duckduckgo.com')) return undefined;
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when DuckDuckGo served its bot check or rate-limit page instead of results. */
+export function isDuckDuckGoBlocked(status: number, html: string): boolean {
+  return (
+    status !== 200 || (/anomaly|challenge/i.test(html.slice(0, 5000)) && !/result__a/.test(html))
+  );
+}
+
+export async function parseDuckDuckGoHtml(html: string, numResults: number, type = 'web') {
+  const $ = await cheerioLoad(html);
+  const results: SearchResult[] = [];
+  $('.result').each((_, element) => {
+    if (results.length >= numResults) return false; // stop iterating
+    const el = $(element);
+    if (el.hasClass('result--ad')) return true;
+    const link = el.find('a.result__a').first();
+    const title = link.text().trim();
+    const url = duckDuckGoResultUrl(link.attr('href') ?? '');
+    if (!title || !url) return true;
+    results.push({
+      title,
+      url,
+      snippet: el.find('.result__snippet').text().trim(),
+      position: results.length + 1,
+      source: 'duckduckgo',
+      type: type as SearchResult['type'],
+    });
+    return true;
+  });
+  return results;
+}
+
 async function searchDuckDuckGo(
   query: string,
   numResults: number,
@@ -290,74 +358,23 @@ async function searchDuckDuckGo(
   type: string,
   site?: string
 ): Promise<WebSearchResponse> {
-  let searchUrl = 'https://duckduckgo.com/html/?q=';
+  const q = site ? `${query} site:${site}` : query;
+  const params = new URLSearchParams({ q, kp: safeSearch ? '1' : '-2' });
+  // kl takes region-language pairs such as "us-en" or "de-de"; a bare "us" is ignored.
+  if (/^[a-z]{2}-[a-z]{2}$/i.test(region)) params.set('kl', region.toLowerCase());
 
-  // Construct search query with site parameter if provided
-  let searchQuery = query;
-  if (site) {
-    searchQuery = `${searchQuery} site:${site}`;
-  }
-
-  searchUrl += encodeURIComponent(searchQuery);
-
-  // Add parameters
-  searchUrl += `&kl=${region}`;
-
-  if (safeSearch) {
-    searchUrl += '&kp=1';
-  } else {
-    searchUrl += '&kp=-2';
-  }
-
-  try {
-    const response = await httpGet(searchUrl, {
-      headers: {
-        'User-Agent': getRandomUserAgent(),
-        Accept: 'text/html',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-      timeout: 10000,
-    });
-
-    const $ = await cheerioLoad(response.data);
-    const results: SearchResult[] = [];
-
-    // Parse search results
-    $('.result').each((index, element) => {
-      if (index >= numResults) return;
-
-      const titleElement = $(element).find('.result__title');
-      // const linkElement = $(element).find('.result__url');
-      const snippetElement = $(element).find('.result__snippet');
-
-      const title = titleElement.text().trim();
-      const url = $(titleElement).find('a').attr('href') || '';
-      // const displayUrl = linkElement.text().trim();
-      const snippet = snippetElement.text().trim();
-
-      if (title && url) {
-        results.push({
-          title,
-          url,
-          snippet,
-          position: index + 1,
-          source: 'duckduckgo',
-          type: type as 'web' | 'news' | 'image' | 'video',
-        });
-      }
-    });
-
-    return {
-      query,
-      results,
-      totalResults: results.length,
-      searchTime: 0, // This will be set later
-    };
-  } catch (error) {
+  const res = await fetch(`https://html.duckduckgo.com/html/?${params}`, {
+    signal: AbortSignal.timeout(DDG_TIMEOUT_MS),
+    headers: { 'User-Agent': DDG_USER_AGENT, 'Accept-Language': 'en-US,en;q=0.8' },
+  });
+  const html = await res.text();
+  if (isDuckDuckGoBlocked(res.status, html)) {
     throw new Error(
-      `DuckDuckGo search failed: ${error instanceof Error ? error.message : 'Unknown error'}`
+      `DuckDuckGo did not return results (HTTP ${res.status}; it is probably rate limiting). Wait a minute and try again, or use engine "bing".`
     );
   }
+  const results = await parseDuckDuckGoHtml(html, numResults, type);
+  return { query, results, totalResults: results.length, searchTime: 0 };
 }
 
 async function searchBing(
