@@ -5,7 +5,7 @@
 | Version | Supported |
 | --- | --- |
 | 2.x | Yes |
-| 1.x | Security fixes only until 2.0 is released |
+| 1.x | No |
 
 Version 1.x had a known approval bypass, so please upgrade: parallel tool calls could skip approval, and the model could approve its own calls.
 

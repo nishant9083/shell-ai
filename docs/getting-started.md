@@ -4,7 +4,7 @@ Shell AI is a coding agent for your terminal that runs on local models. It reads
 
 ## Requirements
 
-- Node.js 20.18 or newer.
+- Node.js 22.12 or newer.
 - A model server:
   - **Ollama** (recommended): install it from [ollama.com](https://ollama.com).
   - **Or an OpenAI-compatible server:** LM Studio, llama.cpp `llama-server`, vLLM, and similar.

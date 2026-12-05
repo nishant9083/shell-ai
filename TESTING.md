@@ -15,7 +15,7 @@ npm run test:coverage            # with a coverage report
 npx vitest run -t "compaction"   # tests whose name matches
 ```
 
-Tests live in `src/__tests__/` in each package. CI runs them on Linux, macOS and Windows with Node 20 and 22, after the build and `npm run lint:check`.
+Tests live in `src/__tests__/` in each package. CI runs them on Linux, macOS and Windows with Node 22, 24 and 26, after the build and `npm run lint:check`.
 
 ## What is covered
 

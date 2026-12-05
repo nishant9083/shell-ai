@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Releases after 2.0.0 are recorded per package by [Changesets](https://github.com/changesets/changesets):
+see [packages/core/CHANGELOG.md](packages/core/CHANGELOG.md) and [packages/cli/CHANGELOG.md](packages/cli/CHANGELOG.md).
+
 ## [Unreleased] - 2.0.0
 
 A rewrite of the agent, tools and terminal UI. See the [documentation](docs/README.md) for how to use and configure it.
@@ -39,6 +42,7 @@ A rewrite of the agent, tools and terminal UI. See the [documentation](docs/READ
 - **Documentation:** new guides in `docs/` (getting started, usage, tools and permissions, configuration, extending, troubleshooting, architecture); README, CONTRIBUTING, TESTING and SECURITY rewritten for 2.0.
 
 ### Changed
+- Node.js 22.12 or newer is required. Node.js 20 reached end-of-life in April 2026 and is no longer supported.
 - Tool names use underscores (`shell`, `read_file`, `memory_add`…). Old names in `enabledTools` are migrated automatically; permission rules written with old names need updating.
 - Only settings you change are saved to `~/.shell-ai/config.json`. Command-line flags apply to the current session only.
 - Ctrl+C interrupts or clears the prompt; press it twice to quit. `/clear` clears the screen, and `/new` starts a new conversation.

@@ -5,7 +5,7 @@ Thanks for helping improve Shell AI! This guide covers setting up the project, m
 ## Setup
 
 Requirements:
-- Node.js 20.18 or newer, and npm 8 or newer
+- Node.js 22.12 or newer, and npm 8 or newer
 - Git
 - For trying changes against a real model: [Ollama](https://ollama.com) with a tool-capable model, such as `qwen3.5:9b` or `qwen3:8b`. The test suite does not need a model server.
 
@@ -69,7 +69,17 @@ docs/       user and contributor documentation
 
 ## Pull requests
 
-In the description, say what the change does, why it's needed, and how you tested it. Link the issue it fixes (`Fixes #123`). CI must pass on Linux, macOS and Windows with Node 20 and 22.
+In the description, say what the change does, why it's needed, and how you tested it. Link the issue it fixes (`Fixes #123`). CI must pass on Linux, macOS and Windows with Node 22, 24 and 26.
+
+If your change affects a published package (`@shell-ai/core` or `@shell-ai/cli`), add a Changeset:
+
+```bash
+npx changeset
+```
+
+Pick the package, the bump type (`patch` for fixes, `minor` for new features, `major` for breaking changes) and write a one-line summary for the changelog. Commit the generated `.changeset/*.md` file with your change. Docs-only, test-only and internal changes don't need one. See [Releasing](docs/releasing.md) for what happens next.
+
+A pre-commit hook runs ESLint and Prettier on the files you stage.
 
 ## Reporting bugs
 

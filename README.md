@@ -70,6 +70,7 @@ git diff | sai -p "write a commit message for this"
 | [Extending](docs/extending.md) | MCP servers, custom commands, hooks, subagents, skills |
 | [Troubleshooting](docs/troubleshooting.md) | Connection problems, model behavior, terminal issues, logs |
 | [Architecture](docs/architecture.md) | For contributors: how it works and how to add a tool |
+| [Releasing](docs/releasing.md) | For maintainers: release packages with Changesets from `main` |
 
 ## Development
 
@@ -103,4 +104,4 @@ Inspired by Google's Gemini CLI, adapted to run on local models. See the [change
 
 ## License
 
-Apache-2.0 © 2025 Shell AI Team
+Apache-2.0 © 2025 Nishant Verma

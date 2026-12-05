@@ -160,7 +160,12 @@ export const defaultClientFactory: MCPClientFactory = async spec => {
         ? new SSEClientTransport(new URL(spec.url), { requestInit: { headers } })
         : new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers } });
   }
-  const client = new Client({ name: 'shell-ai', version: '2.0.0' }, { capabilities: {} });
+  // Loaded here, not at module top: a top-level await would stop require() of this package.
+  const { default: packageJson } = await import('../../package.json', { with: { type: 'json' } });
+  const client = new Client(
+    { name: 'shell-ai', version: packageJson.version },
+    { capabilities: {} }
+  );
   await client.connect(transport);
   return client as unknown as MCPClientLike;
 };

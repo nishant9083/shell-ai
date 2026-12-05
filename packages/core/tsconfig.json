@@ -10,7 +10,8 @@
   },
   "include": [
     "src/**/*.ts",
-    "index.ts"
+    "index.ts",
+    "package.json"
   ],
   "exclude": [
     "dist",

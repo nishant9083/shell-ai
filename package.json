@@ -2,8 +2,8 @@
   "name": "shell-ai",
   "version": "2.0.0",
   "type": "module",
-  "description": "Intelligent shell assistant powered by local AI models through Ollama",
-  "private": false,
+  "description": "Agentic coding assistant for your terminal, running on local models through Ollama or any OpenAI-compatible server",
+  "private": true,
   "workspaces": [
     "packages/*"
   ],
@@ -24,17 +24,11 @@
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "prepare": "husky install",
-    "version": "node scripts/version.js",
-    "prepublishOnly": "npm run build && npm run test && npm run lint:check",
-    "prepack": "npm run build",
-    "postpack": "npm run clean",
-    "publish:cli": "npm publish --workspace @shell-ai/cli --access public",
-    "publish:core": "npm publish --workspace @shell-ai/core --access public",
-    "publish:all": "npm run publish:core && npm run publish:cli",
     "lint:check": "eslint packages --max-warnings=0",
     "eval": "npm run eval --workspace @shell-ai/evals --"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@eslint/js": "^9.33.0",
     "@types/node": "^20.10.0",
     "@typescript-eslint/eslint-plugin": "^6.15.0",
@@ -55,7 +49,7 @@
     "vitest": "^3.2.7"
   },
   "engines": {
-    "node": ">=20.18.1",
+    "node": ">=22.12.0",
     "npm": ">=8.0.0"
   },
   "keywords": [
@@ -71,7 +65,12 @@
     "agent",
     "terminal ai",
     "shell assistant",
-    "command line"
+    "command line",
+    "openai-compatible",
+    "lm-studio",
+    "llama.cpp",
+    "vllm",
+    "coding-agent"
   ],
   "author": "Nishant Verma",
   "license": "Apache-2.0",
@@ -88,7 +87,7 @@
       "eslint --fix",
       "prettier --write"
     ],
-    "*.{json,md,yml,yaml}": [
+    "*.{yml,yaml}": [
       "prettier --write"
     ]
   }

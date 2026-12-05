@@ -69,4 +69,4 @@ See [Architecture](https://github.com/nishant9083/shell-ai/blob/main/docs/archit
 
 ## License
 
-Apache-2.0 © 2025 Shell AI Team
+Apache-2.0 © 2025 Nishant Verma

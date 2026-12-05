@@ -13,7 +13,7 @@ ollama pull qwen3.5:9b
 shell-ai
 ```
 
-Requires Node.js 20.18 or newer, and a model server: [Ollama](https://ollama.com), LM Studio, llama.cpp or vLLM.
+Requires Node.js 22.12 or newer, and a model server: [Ollama](https://ollama.com), LM Studio, llama.cpp or vLLM.
 
 ## Usage
 
@@ -43,4 +43,4 @@ In the app:
 
 ## License
 
-Apache-2.0 © 2025 Shell AI Team
+Apache-2.0 © 2025 Nishant Verma

@@ -2,7 +2,7 @@
   "name": "@shell-ai/core",
   "version": "1.1.1",
   "type": "module",
-  "description": "Core functionality for Shell AI - Ollama integration, tools, and utilities",
+  "description": "Engine behind Shell AI: agent loop, Ollama and OpenAI-compatible providers, coding tools, permissions and MCP",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -43,7 +43,7 @@
     "typescript": "^5.3.3"
   },
   "engines": {
-    "node": ">=20.18.1"
+    "node": ">=22.12.0"
   },
   "files": [
     "dist/",
@@ -59,9 +59,17 @@
     "ollama",
     "core",
     "tools",
-    "utilities"
+    "utilities",
+    "agent",
+    "coding-agent",
+    "openai-compatible",
+    "lm-studio",
+    "llama.cpp",
+    "vllm",
+    "mcp",
+    "local-ai"
   ],
-  "author": "Shell AI Team",
+  "author": "Nishant Verma",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

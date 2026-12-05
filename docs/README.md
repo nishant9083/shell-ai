@@ -11,4 +11,5 @@
 **Working on Shell AI**
 - [Architecture](architecture.md): how the packages and the agent loop fit together, and how to add a tool.
 - [Contributing](../CONTRIBUTING.md) and [Testing](../TESTING.md).
+- [Releasing](releasing.md): release packages with Changesets from `main`.
 - [Changelog](../CHANGELOG.md).
