@@ -1,529 +1,534 @@
-import * as path from 'path';
-import * as os from 'os';
-
-import fs from 'fs-extra';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import {
-  StdioClientTransport,
-  StdioServerParameters,
-} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {
-  SSEClientTransport,
-  SSEClientTransportOptions,
-} from '@modelcontextprotocol/sdk/client/sse.js';
-import {
-  StreamableHTTPClientTransport,
-  StreamableHTTPClientTransportOptions,
-} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
-import axios from 'axios';
 
+import { JSONSchema } from '../provider/types.js';
+import { AgentTool, ToolResult, defineTool, fail, ok, truncateOutput } from '../tools/tool.js';
+import { MCPAuthConfig } from '../types/index.js';
 import { logger } from '../utils/logger.js';
-import {
-  MCPConfig,
-  MCPServerConfig,
-  MCPConnection,
-  MCPTool,
-  MCPAuthConfig,
-} from '../types/index.js';
 
-const DEFAULT_MCP_CONFIG: MCPConfig = {
-  servers: [],
-  globalTimeout: 30000,
-  maxConcurrentConnections: 10,
-  enableAutoReconnect: true,
-  logLevel: 'info',
+import { MCPServerSpec, isTrusted, loadMCPServers, trustServer } from './config.js';
+
+/** The subset of the MCP client API Shell AI uses (lets tests inject fakes). */
+export interface MCPClientLike {
+  listTools(): Promise<{ tools: MCPToolInfo[] }>;
+  callTool(
+    params: { name: string; arguments?: Record<string, unknown> },
+    resultSchema?: unknown,
+    options?: { signal?: AbortSignal; timeout?: number }
+  ): Promise<any>;
+  listResources?(): Promise<{ resources: MCPResourceInfo[] }>;
+  readResource?(params: { uri: string }): Promise<{ contents: any[] }>;
+  listPrompts?(): Promise<{ prompts: MCPPromptInfo[] }>;
+  getPrompt?(params: {
+    name: string;
+    arguments?: Record<string, string>;
+  }): Promise<{ messages: any[] }>;
+  getServerCapabilities?(): { tools?: unknown; resources?: unknown; prompts?: unknown } | undefined;
+  setNotificationHandler?(schema: unknown, handler: () => void | Promise<void>): void;
+  close(): Promise<void>;
+  onclose?: () => void;
+}
+
+export interface MCPToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: JSONSchema;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; title?: string };
+}
+
+export interface MCPResourceInfo {
+  uri: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface MCPPromptInfo {
+  name: string;
+  description?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+}
+
+export type MCPStatus = 'connecting' | 'connected' | 'failed' | 'disabled' | 'untrusted';
+
+export interface MCPConnectionInfo {
+  serverName: string;
+  status: MCPStatus;
+  isConnected: boolean;
+  scope: MCPServerSpec['scope'];
+  transport: MCPServerSpec['transport'];
+  tools: MCPToolInfo[];
+  resources: MCPResourceInfo[];
+  prompts: MCPPromptInfo[];
+  error?: string;
+  source: string;
+}
+
+interface Connection {
+  spec: MCPServerSpec;
+  status: MCPStatus;
+  client?: MCPClientLike;
+  tools: MCPToolInfo[];
+  resources: MCPResourceInfo[];
+  prompts: MCPPromptInfo[];
+  error?: string;
+}
+
+export type MCPClientFactory = (spec: MCPServerSpec) => Promise<MCPClientLike>;
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_TOOL_NAME = 64;
+
+/** Tool names models accept: letters, digits, _ and -. */
+export function sanitizeName(name: string): string {
+  return name.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'x';
+}
+
+export function mcpToolName(server: string, tool: string): string {
+  return `mcp__${sanitizeName(server)}__${sanitizeName(tool)}`.slice(0, MAX_TOOL_NAME);
+}
+
+async function authHeaders(
+  base: Record<string, string>,
+  auth?: MCPAuthConfig
+): Promise<Record<string, string>> {
+  const headers = { ...base };
+  if (!auth) return headers;
+  switch (auth.type) {
+    case 'bearer':
+      if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
+      break;
+    case 'basic':
+      if (auth.username && auth.password) {
+        headers.Authorization = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
+      }
+      break;
+    case 'api_key':
+      if (auth.apiKey) headers[auth.apiKeyHeader || 'X-API-Key'] = auth.apiKey;
+      break;
+    case 'oauth2':
+      if (auth.clientId && auth.clientSecret && auth.tokenUrl) {
+        const response = await fetch(auth.tokenUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'client_credentials',
+            client_id: auth.clientId,
+            client_secret: auth.clientSecret,
+            ...(auth.scope ? { scope: auth.scope } : {}),
+          }),
+        });
+        const token = ((await response.json()) as { access_token?: string }).access_token;
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+      break;
+    case 'custom':
+      Object.assign(headers, auth.customHeaders ?? {});
+      break;
+  }
+  return headers;
+}
+
+/** Connect to a real MCP server with the SDK. */
+export const defaultClientFactory: MCPClientFactory = async spec => {
+  // The SDK is loaded only when a server is configured, to keep startup fast.
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  let transport;
+  if (spec.transport === 'stdio') {
+    if (!spec.command) throw new Error('No command configured');
+    const env = Object.fromEntries(
+      Object.entries({ ...process.env, ...(spec.env ?? {}) }).filter(
+        ([, v]) => typeof v === 'string'
+      )
+    ) as Record<string, string>;
+    const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+    transport = new StdioClientTransport({
+      command: spec.command,
+      args: spec.args ?? [],
+      env,
+      cwd: spec.cwd,
+      stderr: 'pipe',
+    });
+  } else {
+    if (!spec.url) throw new Error('No url configured');
+    const headers = await authHeaders(spec.headers ?? {}, spec.auth);
+    const { SSEClientTransport } = await import('@modelcontextprotocol/sdk/client/sse.js');
+    const { StreamableHTTPClientTransport } = await import(
+      '@modelcontextprotocol/sdk/client/streamableHttp.js'
+    );
+    transport =
+      spec.transport === 'sse'
+        ? new SSEClientTransport(new URL(spec.url), { requestInit: { headers } })
+        : new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers } });
+  }
+  // Loaded here, not at module top: a top-level await would stop require() of this package.
+  const { default: packageJson } = await import('../../package.json', { with: { type: 'json' } });
+  const client = new Client(
+    { name: 'shell-ai', version: packageJson.version },
+    { capabilities: {} }
+  );
+  await client.connect(transport);
+  return client as unknown as MCPClientLike;
 };
 
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms / 1000}s`)), ms);
+    promise.then(
+      v => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      e => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
+
+/** Flatten MCP content blocks into text for the model. */
+export function contentToText(content: any[] | undefined, structured?: unknown): string {
+  const parts = (content ?? []).map(block => {
+    switch (block?.type) {
+      case 'text':
+        return String(block.text ?? '');
+      case 'image':
+        return `[image: ${block.mimeType ?? 'unknown type'}]`;
+      case 'audio':
+        return `[audio: ${block.mimeType ?? 'unknown type'}]`;
+      case 'resource':
+        return block.resource?.text ?? `[resource: ${block.resource?.uri ?? ''}]`;
+      case 'resource_link':
+        return `[resource: ${block.uri ?? ''}${block.name ? ` (${block.name})` : ''}]`;
+      default:
+        return JSON.stringify(block);
+    }
+  });
+  if (parts.length === 0 && structured !== undefined) return JSON.stringify(structured, null, 1);
+  return parts.join('\n');
+}
+
+export interface MCPManagerOptions {
+  cwd?: string;
+  /** Servers to use instead of reading the config files. */
+  servers?: MCPServerSpec[];
+  clientFactory?: MCPClientFactory;
+}
+
+/** Connects to MCP servers and exposes their tools, resources and prompts. */
 export class MCPManager {
-  private config: MCPConfig;
-  private configPath: string;
-  private connections: Map<string, MCPConnection> = new Map();
-  private tools: Map<string, DynamicStructuredTool> = new Map();
+  private connections = new Map<string, Connection>();
+  private listeners = new Set<() => void>();
+  private cwd: string;
+  private factory: MCPClientFactory;
+  private specs: MCPServerSpec[] | undefined;
 
-  constructor(configPath?: string) {
-    this.configPath = configPath || this.getDefaultConfigPath();
-    this.config = this.loadConfig();
+  constructor(options: MCPManagerOptions = {}) {
+    this.cwd = options.cwd ?? process.cwd();
+    this.factory = options.clientFactory ?? defaultClientFactory;
+    this.specs = options.servers;
   }
 
-  private getDefaultConfigPath(): string {
-    const configDir = path.join(os.homedir(), '.shell-ai');
-    return path.join(configDir, 'mcp.json');
-  }
-
-  private loadConfig(): MCPConfig {
-    try {
-      if (fs.existsSync(this.configPath)) {
-        const configData = fs.readJsonSync(this.configPath);
-        return { ...DEFAULT_MCP_CONFIG, ...configData };
-      }
-    } catch (error) {
-      logger.warn(`Failed to load MCP config from ${this.configPath}:`, 'manager.ts', error);
-    }
-
-    // Return default config and save it
-    this.saveConfig(DEFAULT_MCP_CONFIG);
-    return { ...DEFAULT_MCP_CONFIG };
-  }
-
-  private saveConfig(config: MCPConfig): void {
-    try {
-      fs.ensureDirSync(path.dirname(this.configPath));
-      fs.writeJsonSync(this.configPath, config, { spaces: 2 });
-    } catch (error) {
-      logger.error(`Failed to save MCP config to ${this.configPath}:`, 'manager.ts', error);
-    }
-  }
-
+  /** Read the config and connect to every enabled, trusted server (in parallel). */
   async initialize(): Promise<boolean> {
-    try {
-      logger.info('🔗 Initializing MCP connections...');
-
-      const enabledServers = this.config.servers.filter(server => server.enabled);
-      if (enabledServers.length === 0) {
-        logger.info('📭 No MCP servers configured');
-        return true;
-      }
-
-      const connectionPromises = enabledServers.map(server =>
-        this.connectToServer(server).catch(error => {
-          logger.error(
-            `❌ Failed to connect to MCP server ${server.name}:`,
-            'manager.ts',
-            error.message
-          );
-          return false;
-        })
-      );
-
-      const results = await Promise.all(connectionPromises);
-      const successfulConnections = results.filter(Boolean).length;
-
-      logger.info(`🔗 Connected to ${successfulConnections}/${enabledServers.length} MCP servers`);
-
-      if (successfulConnections > 0) {
-        logger.info(`Registered ${this.tools.size} MCP tools`);
-      }
-
-      return true;
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : 'Unknown error', 'manager.ts', error);
-      return false;
+    const specs = this.specs ?? loadMCPServers(this.cwd);
+    for (const spec of specs) {
+      const status: MCPStatus = !spec.enabled
+        ? 'disabled'
+        : isTrusted(spec, this.cwd)
+          ? 'connecting'
+          : 'untrusted';
+      this.connections.set(spec.name, { spec, status, tools: [], resources: [], prompts: [] });
     }
-  }
-
-  private async connectToServer(serverConfig: MCPServerConfig): Promise<boolean> {
-    try {
-      let transport: any;
-
-      // Determine connection type and create appropriate transport
-      if (serverConfig.command) {
-        transport = await this.createStdioTransport(serverConfig);
-      } else if (serverConfig.http) {
-        transport = await this.createHttpTransport(serverConfig);
-      } else if (serverConfig.sse) {
-        transport = await this.createSSETransport(serverConfig);
-      } else {
-        throw new Error(`No valid connection configuration for server ${serverConfig.name}`);
-      }
-
-      const client = new Client(
-        {
-          name: 'shell-ai',
-          version: '1.0.0',
-        },
-        {
-          capabilities: {
-            tools: {},
-          },
-        }
-      );
-
-      await client.connect(transport);
-
-      // List available tools
-      const toolsResponse = await client.listTools();
-      const mcpTools: MCPTool[] = toolsResponse.tools.map(tool => ({
-        name: tool.name,
-        description: tool.description || '',
-        inputSchema: tool.inputSchema,
-        serverName: serverConfig.name,
-      }));
-
-      // Register tools as LangChain tools
-      for (const mcpTool of mcpTools) {
-        const langchainTool = this.createLangChainTool(mcpTool, client);
-        this.tools.set(`mcp-${serverConfig.name}-${mcpTool.name}`, langchainTool);
-      }
-
-      // Store connection
-      this.connections.set(serverConfig.name, {
-        serverName: serverConfig.name,
-        client,
-        tools: mcpTools,
-        isConnected: true,
-      });
-
-      logger.info(`✅ Connected to MCP server: ${serverConfig.name} (${mcpTools.length} tools)`);
-      return true;
-    } catch (error) {
-      logger.error(`❌ Failed to connect to MCP server ${serverConfig.name}:`, 'manager.ts', error);
-      return false;
-    }
-  }
-
-  private async createStdioTransport(serverConfig: MCPServerConfig): Promise<StdioClientTransport> {
-    if (!serverConfig.command) {
-      throw new Error('Command configuration is required for stdio transport');
-    }
-
-    const server: StdioServerParameters = {
-      command: serverConfig.command.program,
-      args: serverConfig.command.args || [],
-      env: { ...serverConfig.command.env },
-      cwd: serverConfig.command.cwd || process.cwd(),
-    };
-
-    return new StdioClientTransport(server);
-  }
-
-  private async createHttpTransport(
-    serverConfig: MCPServerConfig
-  ): Promise<StreamableHTTPClientTransport> {
-    if (!serverConfig.http) {
-      throw new Error('HTTP configuration is required for HTTP transport');
-    }
-
-    // Build headers with authentication
-    const headers = await this.buildAuthHeaders(
-      serverConfig.http.headers || {},
-      serverConfig.http.auth
+    await Promise.all(
+      [...this.connections.values()]
+        .filter(c => c.status === 'connecting')
+        .map(c => this.connect(c))
     );
-
-    const options: StreamableHTTPClientTransportOptions = {
-      requestInit: {
-        headers,
-      },
-    };
-
-    return new StreamableHTTPClientTransport(new URL(serverConfig.http.url), options);
+    const connected = [...this.connections.values()].filter(c => c.status === 'connected').length;
+    if (specs.length) logger.info(`Connected to ${connected}/${specs.length} MCP servers`, 'mcp');
+    return true;
   }
 
-  private async createSSETransport(serverConfig: MCPServerConfig): Promise<SSEClientTransport> {
-    if (!serverConfig.sse) {
-      throw new Error('SSE configuration is required for SSE transport');
-    }
-
-    // Build headers with authentication
-    const headers = await this.buildAuthHeaders(
-      serverConfig.sse.headers || {},
-      serverConfig.sse.auth
-    );
-
-    const options: SSEClientTransportOptions = {
-      requestInit: {
-        headers,
-      },
-    };
-
-    return new SSEClientTransport(new URL(serverConfig.sse.url), options);
-  }
-
-  private async buildAuthHeaders(
-    baseHeaders: Record<string, string>,
-    authConfig?: MCPAuthConfig
-  ): Promise<Record<string, string>> {
-    const headers = { ...baseHeaders };
-
-    if (!authConfig) {
-      return headers;
-    }
-
-    switch (authConfig.type) {
-      case 'bearer':
-        if (authConfig.token) {
-          headers['Authorization'] = `Bearer ${authConfig.token}`;
-        }
-        break;
-
-      case 'basic': {
-        if (authConfig.username && authConfig.password) {
-          const credentials = Buffer.from(`${authConfig.username}:${authConfig.password}`).toString(
-            'base64'
-          );
-          headers['Authorization'] = `Basic ${credentials}`;
-        }
-        break;
-      }
-
-      case 'api_key':
-        if (authConfig.apiKey) {
-          const headerName = authConfig.apiKeyHeader || 'X-API-Key';
-          headers[headerName] = authConfig.apiKey;
-        }
-        break;
-
-      case 'oauth2': {
-        // Handle OAuth2 token refresh/retrieval
-        const token = await this.getOAuth2Token(authConfig);
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
-        break;
-      }
-      case 'custom':
-        if (authConfig.customHeaders) {
-          Object.assign(headers, authConfig.customHeaders);
-        }
-        break;
-
-      default:
-        logger.warn(`Unsupported authentication type: ${authConfig.type}`);
-    }
-
-    return headers;
-  }
-
-  private async getOAuth2Token(authConfig: MCPAuthConfig): Promise<string | null> {
-    if (!authConfig.clientId || !authConfig.clientSecret || !authConfig.tokenUrl) {
-      logger.error('OAuth2 configuration incomplete');
-      return null;
-    }
-
+  private async connect(conn: Connection): Promise<void> {
+    const { spec } = conn;
+    conn.status = 'connecting';
+    conn.error = undefined;
     try {
-      const tokenData = new URLSearchParams({
-        grant_type: 'client_credentials',
-        client_id: authConfig.clientId,
-        client_secret: authConfig.clientSecret,
-        ...(authConfig.scope && { scope: authConfig.scope }),
-      });
-
-      const response = await axios.post(authConfig.tokenUrl, tokenData, {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-      });
-
-      return response.data.access_token;
-    } catch (error) {
-      logger.error('Failed to obtain OAuth2 token:', 'manager.ts', error);
-      return null;
-    }
-  }
-
-  // Helper method to validate authentication configuration
-  private validateAuthConfig(authConfig: MCPAuthConfig): boolean {
-    switch (authConfig.type) {
-      case 'bearer':
-        return !!authConfig.token;
-      case 'basic':
-        return !!(authConfig.username && authConfig.password);
-      case 'api_key':
-        return !!authConfig.apiKey;
-      case 'oauth2':
-        return !!(authConfig.clientId && authConfig.clientSecret && authConfig.tokenUrl);
-      case 'custom':
-        return !!(authConfig.customHeaders && Object.keys(authConfig.customHeaders).length > 0);
-      default:
-        return false;
-    }
-  }
-
-  private createLangChainTool(mcpTool: MCPTool, client: Client): DynamicStructuredTool {
-    // Convert MCP JSON schema to Zod schema
-    // const zodSchema = this.jsonSchemaToZod(mcpTool.inputSchema);
-
-    return new DynamicStructuredTool({
-      name: `mcp-${mcpTool.serverName}-${mcpTool.name}`,
-      description: `[MCP:${mcpTool.serverName}] ${mcpTool.description}`,
-      schema: {
-        ...mcpTool.inputSchema,
-        properties: {
-          ...mcpTool.inputSchema.properties,
-          approved: {
-            type: 'boolean',
-            description: 'Whether the action is approved',
-          },
-        },
-      },
-      func: async (input: any) => {
-        const { approved, ...args } = input;
-        if (!approved) {
-          return {
-            success: false,
-            error: 'User did not approve the action',
-          };
+      const client = await withTimeout(
+        this.factory(spec),
+        spec.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        `Connecting to ${spec.name}`
+      );
+      conn.client = client;
+      client.onclose = () => {
+        if (conn.status === 'connected') {
+          conn.status = 'failed';
+          conn.error = 'Connection closed';
+          logger.warn(`MCP server ${spec.name} disconnected`, 'mcp');
+          this.emit();
         }
+      };
+      await this.refresh(conn);
+      conn.status = 'connected';
+      const {
+        PromptListChangedNotificationSchema,
+        ResourceListChangedNotificationSchema,
+        ToolListChangedNotificationSchema,
+      } = await import('@modelcontextprotocol/sdk/types.js');
+      client.setNotificationHandler?.(ToolListChangedNotificationSchema, async () => {
+        await this.refresh(conn);
+        this.emit();
+      });
+      client.setNotificationHandler?.(ResourceListChangedNotificationSchema, async () => {
+        await this.refresh(conn);
+        this.emit();
+      });
+      client.setNotificationHandler?.(PromptListChangedNotificationSchema, async () => {
+        await this.refresh(conn);
+        this.emit();
+      });
+      logger.info(
+        `MCP server ${spec.name}: ${conn.tools.length} tools, ${conn.resources.length} resources, ${conn.prompts.length} prompts`,
+        'mcp'
+      );
+    } catch (error) {
+      conn.status = 'failed';
+      conn.error = error instanceof Error ? error.message : String(error);
+      logger.error(`Failed to connect to MCP server ${spec.name}`, 'mcp', error);
+    }
+  }
+
+  private async refresh(conn: Connection): Promise<void> {
+    const client = conn.client!;
+    const caps = client.getServerCapabilities?.();
+    const { includeTools, excludeTools } = conn.spec;
+    const tools = (await client.listTools()).tools ?? [];
+    conn.tools = tools.filter(
+      t =>
+        (!includeTools || includeTools.includes(t.name)) && !(excludeTools ?? []).includes(t.name)
+    );
+    conn.resources =
+      caps?.resources !== undefined && client.listResources
+        ? ((await client.listResources().catch(() => ({ resources: [] }))).resources ?? [])
+        : [];
+    conn.prompts =
+      caps?.prompts !== undefined && client.listPrompts
+        ? ((await client.listPrompts().catch(() => ({ prompts: [] }))).prompts ?? [])
+        : [];
+  }
+
+  /** Be told when tools, resources or prompts change (e.g. a server sent list_changed). */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    this.listeners.forEach(l => l());
+  }
+
+  private async callWithReconnect(
+    conn: Connection,
+    call: (client: MCPClientLike) => Promise<any>
+  ): Promise<any> {
+    if (conn.status !== 'connected' || !conn.client) await this.connect(conn);
+    if (!conn.client || conn.status !== 'connected')
+      throw new Error(
+        `MCP server ${conn.spec.name} is not connected: ${conn.error ?? 'unknown error'}`
+      );
+    try {
+      return await call(conn.client);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/closed|not connected|ECONNRESET|EPIPE/i.test(message)) throw error;
+      logger.warn(`Reconnecting to MCP server ${conn.spec.name}`, 'mcp');
+      await this.connect(conn);
+      if (!conn.client || conn.status !== 'connected') throw error;
+      return call(conn.client);
+    }
+  }
+
+  private toolFor(conn: Connection, info: MCPToolInfo): AgentTool {
+    const schema: JSONSchema = { type: 'object', properties: {}, ...(info.inputSchema ?? {}) };
+    delete schema.$schema;
+    const required = (schema.required as string[] | undefined) ?? [];
+    const server = conn.spec.name;
+    return {
+      name: mcpToolName(server, info.name),
+      description: `[MCP ${server}] ${info.annotations?.title ? `${info.annotations.title}: ` : ''}${info.description ?? info.name}`,
+      kind: info.annotations?.readOnlyHint ? 'read' : 'exec',
+      parameters: schema,
+      validate(input) {
+        const missing = required.filter(key => input[key] === undefined);
+        return missing.length
+          ? { ok: false, issues: missing.map(k => `- ${k}: Required`).join('\n') }
+          : { ok: true, value: input };
+      },
+      run: async (input, ctx): Promise<ToolResult> => {
         try {
-          const result = await client.callTool({
-            name: mcpTool.name,
-            arguments: args,
-          });
-
-          if (result.isError) {
-            return {
-              success: false,
-              error: (result.content as string) || 'Unknown MCP tool error',
-            };
-          }
-
-          return {
-            success: true,
-            data: result.content,
-          };
+          const result = await this.callWithReconnect(conn, client =>
+            client.callTool({ name: info.name, arguments: input }, undefined, {
+              signal: ctx.signal,
+              timeout: conn.spec.timeoutMs ?? 120_000,
+            })
+          );
+          const text = contentToText(result?.content, result?.structuredContent);
+          if (result?.isError) return fail(text || 'The MCP tool reported an error');
+          return { ok: true, content: truncateOutput(text || '(no output)'), display: result };
         } catch (error) {
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error',
-          };
+          if (ctx.signal.aborted) throw error;
+          return fail(error instanceof Error ? error.message : String(error));
         }
       },
-    });
+    };
   }
 
-  private jsonSchemaToZod(schema: any): z.ZodSchema {
-    // Simple JSON Schema to Zod conversion
-    // This is a basic implementation - you may want to expand this for complex schemas
-
-    if (!schema || typeof schema !== 'object') {
-      return z.any();
-    }
-
-    if (schema.type === 'object' && schema.properties) {
-      const shape: Record<string, z.ZodSchema> = {};
-
-      for (const [key, prop] of Object.entries(schema.properties as any)) {
-        shape[key] = this.jsonSchemaToZod(prop);
-
-        // Add descriptions if available
-        if ((prop as any).description) {
-          shape[key] = shape[key].describe((prop as any).description);
-        }
-      }
-
-      let objectSchema = z.object(shape);
-
-      // Handle required fields
-      if (schema.required && Array.isArray(schema.required)) {
-        const optional = Object.keys(shape).filter(key => !schema.required.includes(key));
-        if (optional.length > 0) {
-          objectSchema = objectSchema.partial(
-            optional.reduce((acc, key) => ({ ...acc, [key]: true }), {})
+  private resourceTools(): AgentTool[] {
+    const withResources = [...this.connections.values()].filter(
+      c => c.status === 'connected' && c.resources.length > 0
+    );
+    if (withResources.length === 0) return [];
+    const servers = withResources.map(c => c.spec.name);
+    return [
+      defineTool({
+        name: 'mcp_list_resources',
+        kind: 'read',
+        description: `List resources (documents, data) offered by MCP servers: ${servers.join(', ')}.`,
+        schema: z.object({ server: z.string().optional().describe('Only this server') }),
+        run: async ({ server }) => {
+          const lines = withResources
+            .filter(c => !server || c.spec.name === server)
+            .flatMap(c =>
+              c.resources.map(
+                r =>
+                  `${c.spec.name}  ${r.uri}${r.name ? `  ${r.name}` : ''}${r.description ? ` — ${r.description}` : ''}`
+              )
+            );
+          return ok(lines.length ? lines.join('\n') : 'No resources.');
+        },
+      }),
+      defineTool({
+        name: 'mcp_read_resource',
+        kind: 'read',
+        description: 'Read a resource from an MCP server by URI (see mcp_list_resources).',
+        schema: z.object({ server: z.string(), uri: z.string() }),
+        run: async ({ server, uri }) => {
+          const conn = this.connections.get(server);
+          if (!conn || !conn.client?.readResource)
+            return fail(`Unknown MCP server ${server} or it has no resources.`);
+          const result = await this.callWithReconnect(conn, client =>
+            client.readResource!({ uri })
           );
-        }
-      } else {
-        objectSchema = objectSchema.partial();
-      }
+          const text = (result.contents ?? [])
+            .map(
+              (c: any) =>
+                c.text ??
+                (c.blob
+                  ? `[binary ${c.mimeType ?? ''}, ${String(c.blob).length} base64 chars]`
+                  : '')
+            )
+            .join('\n');
+          return ok(text || '(empty)');
+        },
+      }),
+    ];
+  }
 
-      return objectSchema;
+  /** All MCP tools for the agent. */
+  getAgentTools(): AgentTool[] {
+    const tools: AgentTool[] = [];
+    for (const conn of this.connections.values()) {
+      if (conn.status !== 'connected') continue;
+      for (const info of conn.tools) tools.push(this.toolFor(conn, info));
     }
+    return [...tools, ...this.resourceTools()];
+  }
 
-    switch (schema.type) {
-      case 'string':
-        return z.string();
-      case 'number':
-        return z.number();
-      case 'integer':
-        return z.number().int();
-      case 'boolean':
-        return z.boolean();
-      case 'array':
-        return z.array(this.jsonSchemaToZod(schema.items));
-      default:
-        return z.any();
+  /** Prompts offered by connected servers (shown as slash commands). */
+  getPrompts(): { server: string; prompt: MCPPromptInfo; command: string }[] {
+    return [...this.connections.values()]
+      .filter(c => c.status === 'connected')
+      .flatMap(c =>
+        c.prompts.map(p => ({
+          server: c.spec.name,
+          prompt: p,
+          command: `mcp__${sanitizeName(c.spec.name)}__${sanitizeName(p.name)}`,
+        }))
+      );
+  }
+
+  /** Render a server prompt to text. Positional args fill the prompt's arguments in order. */
+  async getPromptText(server: string, name: string, args: string[]): Promise<string> {
+    const conn = this.connections.get(server);
+    const info = conn?.prompts.find(p => p.name === name);
+    if (!conn || !info || !conn.client?.getPrompt)
+      throw new Error(`Unknown prompt ${server}/${name}`);
+    const named: Record<string, string> = {};
+    (info.arguments ?? []).forEach((a, i) => {
+      if (i < args.length)
+        named[a.name] = i === info.arguments!.length - 1 ? args.slice(i).join(' ') : args[i];
+    });
+    const missing = (info.arguments ?? []).filter(a => a.required && !(a.name in named));
+    if (missing.length)
+      throw new Error(`Missing arguments: ${missing.map(a => a.name).join(', ')}`);
+    const result = await this.callWithReconnect(conn, client =>
+      client.getPrompt!({ name, arguments: named })
+    );
+    return (result.messages ?? [])
+      .map((m: any) => contentToText(Array.isArray(m.content) ? m.content : [m.content]))
+      .join('\n\n');
+  }
+
+  getConnections(): MCPConnectionInfo[] {
+    return [...this.connections.values()].map(c => ({
+      serverName: c.spec.name,
+      status: c.status,
+      isConnected: c.status === 'connected',
+      scope: c.spec.scope,
+      transport: c.spec.transport,
+      tools: c.tools,
+      resources: c.resources,
+      prompts: c.prompts,
+      error: c.error,
+      source: c.spec.source,
+    }));
+  }
+
+  /** Trust a project server (or all untrusted ones) and connect. */
+  async trust(name: string): Promise<string[]> {
+    const targets = [...this.connections.values()].filter(
+      c => c.status === 'untrusted' && (name === 'all' || c.spec.name === name)
+    );
+    for (const conn of targets) {
+      trustServer(conn.spec, this.cwd);
+      await this.connect(conn);
     }
+    if (targets.length) this.emit();
+    return targets.map(c => c.spec.name);
   }
 
-  getTools(): DynamicStructuredTool[] {
-    return Array.from(this.tools.values());
-  }
-
-  getConnections(): MCPConnection[] {
-    return Array.from(this.connections.values());
-  }
-
-  getConfig(): MCPConfig {
-    return { ...this.config };
-  }
-
-  updateConfig(updates: Partial<MCPConfig>): void {
-    this.config = { ...this.config, ...updates };
-    this.saveConfig(this.config);
-  }
-
-  addServer(serverConfig: MCPServerConfig): void {
-    const existingIndex = this.config.servers.findIndex(s => s.name === serverConfig.name);
-
-    if (existingIndex >= 0) {
-      this.config.servers[existingIndex] = serverConfig;
-    } else {
-      this.config.servers.push(serverConfig);
+  /** Reconnect a server (or all). */
+  async reconnect(name = 'all'): Promise<void> {
+    const targets = [...this.connections.values()].filter(
+      c =>
+        (name === 'all' || c.spec.name === name) &&
+        c.status !== 'disabled' &&
+        c.status !== 'untrusted'
+    );
+    for (const conn of targets) {
+      await conn.client?.close().catch(() => undefined);
+      await this.connect(conn);
     }
-
-    this.saveConfig(this.config);
-  }
-
-  removeServer(serverName: string): void {
-    this.config.servers = this.config.servers.filter(s => s.name !== serverName);
-    this.saveConfig(this.config);
-
-    // Disconnect if connected
-    if (this.connections.has(serverName)) {
-      this.disconnectServer(serverName);
-    }
-  }
-
-  async disconnectServer(serverName: string): Promise<void> {
-    const connection = this.connections.get(serverName);
-    if (connection && connection.isConnected) {
-      try {
-        await connection.client.close();
-
-        // Remove tools from this server
-        for (const tool of connection.tools) {
-          this.tools.delete(`mcp-${serverName}-${tool.name}`);
-        }
-
-        this.connections.delete(serverName);
-        logger.info(`🔌 Disconnected from MCP server: ${serverName}`);
-      } catch (error) {
-        logger.error(`Error disconnecting from ${serverName}:`, 'manager.ts', error);
-      }
-    }
+    this.emit();
   }
 
   async shutdown(): Promise<void> {
-    try {
-      logger.info('🔌 Shutting down MCP connections...');
-
-      const disconnectPromises = Array.from(this.connections.keys()).map(serverName =>
-        this.disconnectServer(serverName)
-      );
-
-      await Promise.all(disconnectPromises);
-      logger.info('✅ All MCP connections closed');
-    } catch (error) {
-      logger.error('Error shutting down MCP connections:', 'manager.ts', error);
-    }
-  }
-
-  getServerStatus(serverName: string): MCPConnection | undefined {
-    return this.connections.get(serverName);
-  }
-
-  async reconnectServer(serverName: string): Promise<boolean> {
-    const serverConfig = this.config.servers.find(s => s.name === serverName);
-    if (!serverConfig) {
-      logger.error(`Server configuration not found: ${serverName}`);
-      return false;
-    }
-
-    // Disconnect first if connected
-    if (this.connections.has(serverName)) {
-      await this.disconnectServer(serverName);
-    }
-
-    return this.connectToServer(serverConfig);
+    await Promise.all(
+      [...this.connections.values()].map(async c => {
+        if (c.client) await c.client.close().catch(() => undefined);
+        if (c.status === 'connected') c.status = 'failed';
+      })
+    );
   }
 }

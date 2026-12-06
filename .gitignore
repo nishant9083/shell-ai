@@ -96,3 +96,5 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 *.ai-memory
 .ai-cli-config
 .shell-ai
+# Eval reports (npm run eval)
+packages/evals/results/

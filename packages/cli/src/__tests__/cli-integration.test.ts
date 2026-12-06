@@ -1,7 +1,7 @@
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs-extra';
-import { describe, it, beforeAll, afterAll, expect } from '@jest/globals';
+import { describe, it, beforeAll, afterAll, expect } from 'vitest';
 
 // CLI Integration Tests - Tests the complete CLI application
 const cliPath = path.join(__dirname, '../../dist/index.js');

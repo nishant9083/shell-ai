@@ -1,0 +1,17 @@
+{
+  "name": "@shell-ai/evals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Benchmark tasks for measuring Shell AI with local models",
+  "scripts": {
+    "eval": "tsx src/run.ts",
+    "type-check": "tsc --noEmit -p .",
+    "clean": "rimraf results/*.tmp",
+    "build": "echo \"evals run from source with tsx\"",
+    "test": "cd ../.. && vitest run packages/evals"
+  },
+  "dependencies": {
+    "@shell-ai/core": "^1.1.1"
+  }
+}

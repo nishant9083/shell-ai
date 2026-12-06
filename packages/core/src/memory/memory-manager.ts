@@ -4,6 +4,7 @@ import * as os from 'os';
 import fs from 'fs-extra';
 
 import { MemoryItem, ChatMessage } from '../types/index.js';
+import { logger } from '../utils/logger.js';
 
 export class MemoryManager {
   private memories: MemoryItem[] = [];
@@ -21,17 +22,21 @@ export class MemoryManager {
     }
   }
 
-  private async loadFromFile(): Promise<void> {
+  /**
+   * Load synchronously so the store is ready before any read or write. (An un-awaited
+   * async load let early writes race with it and overwrite saved memories.)
+   */
+  private loadFromFile(): void {
     try {
-      if (await fs.pathExists(this.filePath)) {
-        const data = await fs.readJson(this.filePath);
+      if (fs.existsSync(this.filePath)) {
+        const data = fs.readJsonSync(this.filePath);
         this.memories = data.map((item: any) => ({
           ...item,
           timestamp: new Date(item.timestamp),
         }));
       }
     } catch (error) {
-      console.warn(`Failed to load memory from ${this.filePath}:`, error);
+      logger.warn(`Failed to load memory from ${this.filePath}`, 'memory', error);
     }
   }
 
@@ -40,9 +45,11 @@ export class MemoryManager {
 
     try {
       await fs.ensureDir(path.dirname(this.filePath));
-      await fs.writeJson(this.filePath, this.memories, { spaces: 2 });
+      const tmpPath = `${this.filePath}.${process.pid}.tmp`;
+      await fs.writeJson(tmpPath, this.memories, { spaces: 2 });
+      await fs.rename(tmpPath, this.filePath);
     } catch (error) {
-      console.error(`Failed to save memory to ${this.filePath}:`, error);
+      logger.error(`Failed to save memory to ${this.filePath}`, 'memory', error);
     }
   }
 

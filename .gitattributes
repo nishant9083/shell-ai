@@ -1,0 +1,2 @@
+# Git hooks run under sh, which fails on CRLF line endings.
+.husky/** text eol=lf

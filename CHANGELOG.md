@@ -5,6 +5,61 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Releases after 2.0.0 are recorded per package by [Changesets](https://github.com/changesets/changesets):
+see [packages/core/CHANGELOG.md](packages/core/CHANGELOG.md) and [packages/cli/CHANGELOG.md](packages/cli/CHANGELOG.md).
+
+## [Unreleased] - 2.0.0
+
+A rewrite of the agent, tools and terminal UI. See the [documentation](docs/README.md) for how to use and configure it.
+
+### Security
+- Every tool call is checked by the agent before it runs. In 1.x, parallel tool calls could skip approval, and the model could approve its own calls through an `approved` argument.
+- File writes and edits need approval (with a diff). Destructive commands such as `rm -rf /` are always blocked.
+- Project-level MCP servers and hooks run only after you trust them.
+
+### Added
+- **Agent:** its own agent loop (LangChain/LangGraph removed) with streaming, retries, parallel read-only tools, loop detection and clean cancellation. Repair for broken tool calls from small models (lenient JSON, a text tool protocol for models without native tools, fuzzy tool names, type coercion).
+- **Models:** OpenAI-compatible servers (LM Studio, llama.cpp, vLLM) alongside Ollama. Model capability and context-length detection. Separate `models.fast` (summaries, subagents) and `models.embed` (semantic search).
+- **Permissions:** modes `default`, `acceptEdits`, `plan` and `bypass` (Shift+Tab cycles), allow/deny rules, "allow for this session".
+- **Tools:**
+  - New: `read_file`, `write_file`, `edit_file` (exact match), `multi_edit`, `list_dir`, `glob`, `grep` (ripgrep or built in), `shell` with a choice of shell and background jobs, `todo_write`, `web_fetch`, `repo_map`, `task` (subagents), `skill`, optional `semantic_search`.
+  - Edits are refused for files the agent hasn't read or that changed since.
+- **Undo and scratch space:** checkpoints for every file change, with `/undo`; a per-session scratch folder.
+- **Context and memory:**
+  - Instruction files (`AGENTS.md`, `SHELLAI.md`); saved facts with search (`/memory`).
+  - Automatic conversation compaction (`/compact`, `/context`), and a repository map in the prompt.
+  - Saved sessions (`--continue`, `--resume`, `/resume`).
+- **Terminal UI:** rebuilt. Streaming replies, tool cards with diffs, an approval dialog, a multi-line editor with history and Home/End, command and file palettes, pickers, a status line with a context gauge, a welcome card showing model, project and mode, a short summary after each turn (time, tool calls, tokens), themes, ASCII mode, and a log viewer.
+- **Commands:** `/new`, `/clear`, `/model`, `/mode`, `/plan`, `/undo`, `/compact`, `/context`, `/usage`, `/memory`, `/init`, `/sessions`, `/resume`, `/copy`, `/export`, `/tools`, `/permissions`, `/config`, `/theme`, `/doctor`, `/trace`, `/logs`, `/mcp`, `/commands`, `/agents`, `/skills`, `/hooks`, `/jobs`.
+- **Headless mode:** `-p` with `--output-format text|json|stream-json`, `--allowed-tools`, `--mode` and `--max-turns`.
+- **Extensibility:**
+  - MCP in the standard `mcpServers` format, with resources, prompts and `${VAR}` expansion; `shell-ai mcp add|list|get|remove`.
+  - Custom slash commands from Markdown.
+  - Hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
+  - Subagents and skills, including a built-in `troubleshoot` skill that helps the agent recover when its own tool calls fail.
+- **Logging and setup:** structured JSONL logs with secret redaction, live config reload, and first-run model download.
+- **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`). qwen3.5:9b passes all 9 runnable tasks (the Python task needs Python installed).
+- **Documentation:** new guides in `docs/` (getting started, usage, tools and permissions, configuration, extending, troubleshooting, architecture); README, CONTRIBUTING, TESTING and SECURITY rewritten for 2.0.
+
+### Changed
+- Node.js 22.12 or newer is required. Node.js 20 reached end-of-life in April 2026 and is no longer supported.
+- Tool names use underscores (`shell`, `read_file`, `memory_add`…). Old names in `enabledTools` are migrated automatically; permission rules written with old names need updating.
+- Only settings you change are saved to `~/.shell-ai/config.json`. Command-line flags apply to the current session only.
+- Ctrl+C interrupts or clears the prompt; press it twice to quit. `/clear` clears the screen, and `/new` starts a new conversation.
+- Startup time dropped from about 1 s to about 0.25 s.
+
+### Fixed
+- The agent forgot the conversation after about two turns. `/model` had no effect. The context window was 4k. The prompt cursor jumped when typing fast, and the prompt stuck to the top of the screen (#3). Ctrl+Shift+C quit the app (#2).
+- Automatic compaction no longer re-runs a summary on every step when it cannot shrink the conversation. Token counts are no longer hidden in logs and `/trace`. The light theme no longer hides text on dark terminals.
+- The terminal no longer shakes, and scrollback no longer jumps, while the agent works: the live area at the bottom is kept shorter than the terminal.
+- The agent keeps its helper scripts in the session scratch folder instead of your project.
+- `wikipedia_search` no longer fails with HTTP 403: it sends the descriptive User-Agent Wikimedia requires, and needs only a query.
+- `web_search` returns results again. It sends an honest User-Agent (DuckDuckGo served its bot check to the old fake browser one), tries DuckDuckGo, then Bing, then Google, and returns an error explaining each engine's failure instead of an empty result. Result links point to the real pages instead of search-engine redirects. The `engine` argument was removed.
+
+### Contributors
+- **Nishant Verma**: author and maintainer; direction, design decisions and testing of the 2.0 release.
+- **Claude** (Anthropic): AI pair programmer for the 2.0 rewrite (agent loop, tools, terminal UI, extensions, tests and documentation), working with the maintainer.
+
 ## [1.1.1] - 2025-09-01
 
 ### Fixed

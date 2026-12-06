@@ -1,22 +1,19 @@
 import { Ollama, Tool as OllamaTool, Message as OllamaMessage, ToolCall } from 'ollama';
-import { ChatOllama } from '@langchain/ollama';
 
 import { ChatMessage, AIModel, AppConfig, Tool } from '../types/index.js';
 
+/**
+ * Ollama model management (list, pull, delete). Chat goes through the Provider layer
+ * (`provider/ollama.ts`).
+ */
 export class OllamaClient {
   private ollama: Ollama;
   private config: AppConfig;
-  private llm: ChatOllama;
 
   constructor(config: AppConfig) {
     this.config = config;
     this.ollama = new Ollama({
       host: config.ollamaUrl,
-    });
-    this.llm = new ChatOllama({
-      model: config.currentModel,
-      baseUrl: config.ollamaUrl,
-      numCtx: config.maxTokens,
     });
   }
 
@@ -223,10 +220,6 @@ export class OllamaClient {
     this.config = { ...this.config, ...updates };
     if (updates.ollamaUrl) {
       this.ollama = new Ollama({ host: updates.ollamaUrl });
-      this.llm = new ChatOllama({ baseUrl: updates.ollamaUrl });
     }
-  }
-  getLLM(): ChatOllama {
-    return this.llm;
   }
 }

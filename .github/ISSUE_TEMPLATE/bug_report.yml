@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in Shell AI doesn't work as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `shell-ai` in ...
+        2. Ask ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Shell AI version
+      description: Output of `shell-ai --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and terminal
+      placeholder: Windows 11, Windows Terminal with PowerShell 7
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and model server
+      placeholder: qwen3.5:9b on Ollama 0.12
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: The relevant part of the log from `~/.shell-ai/logs/`. Secrets are already removed from it.
+      render: text

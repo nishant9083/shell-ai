@@ -1,24 +1,26 @@
-import { DynamicStructuredTool as Tool } from '@langchain/core/tools';
+import { AgentTool } from './tool.js';
 
-// Tool registry for managing available tools
+/** Registry of extra tools (web search, memory) available to the agent. */
 export class ToolRegistry {
-  private tools = new Map<string, Tool>();
+  private tools = new Map<string, AgentTool>();
 
-  register(tool: Tool): void {
+  register(tool: AgentTool): void {
     this.tools.set(tool.name, tool);
   }
-  registerMultiple(tools: Tool[]): void {
+
+  registerMultiple(tools: AgentTool[]): void {
     tools.forEach(tool => this.register(tool));
   }
+
   unregister(toolName: string): void {
     this.tools.delete(toolName);
   }
 
-  get(toolName: string): Tool | undefined {
+  get(toolName: string): AgentTool | undefined {
     return this.tools.get(toolName);
   }
 
-  list(): Tool[] {
+  list(): AgentTool[] {
     return Array.from(this.tools.values());
   }
 
@@ -35,5 +37,4 @@ export class ToolRegistry {
   }
 }
 
-// Export the registry instance
 export const toolRegistry = new ToolRegistry();

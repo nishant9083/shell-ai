@@ -37,7 +37,8 @@ export interface AIModel {
   };
 }
 
-export interface ToolResult {
+/** @deprecated v1 tool result shape; use ToolResult from tools/tool. */
+export interface LegacyToolResult {
   success: boolean;
   data?: unknown;
   error?: string;
@@ -48,7 +49,7 @@ export interface Tool {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
-  execute: (params: Record<string, unknown>) => Promise<ToolResult>;
+  execute: (params: Record<string, unknown>) => Promise<LegacyToolResult>;
 }
 
 export interface Plugin {
@@ -77,9 +78,39 @@ export interface CommandContext {
 }
 
 export interface AppConfig {
+  /** Model server type. `ollama` (default) or any OpenAI-compatible server. */
+  provider?: 'ollama' | 'openai-compat';
+  /** Model server URL (kept as `ollamaUrl` for v1 config compatibility). */
   ollamaUrl: string;
+  /** API key for OpenAI-compatible servers that need one. */
+  apiKey?: string;
+  /** Tool permission policy. */
+  permissions?: {
+    mode?: 'default' | 'acceptEdits' | 'plan' | 'bypass';
+    /** Rules like `shell(npm test*)` or `web_fetch(https://docs.python.org/**)`. */
+    allow?: string[];
+    deny?: string[];
+  };
+  /** Ask reasoning models to think before answering (default true). */
+  think?: boolean;
+  /** Optional smaller model for summaries and subagents (defaults to currentModel). */
+  models?: { fast?: string; embed?: string };
+  /** User hooks (see extensions/hooks.ts). */
+  hooks?: Partial<
+    Record<
+      'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop',
+      { matcher?: string; command: string; timeout?: number }[]
+    >
+  >;
+  /** Repository map in the system prompt (default on; budget scales with the model). */
+  repoMap?: { enabled?: boolean; maxTokens?: number };
+  /** Terminal UI color theme: dark, light, high-contrast or mono. */
+  theme?: string;
   currentModel: string;
+  /** Max tokens the model may generate per response (Ollama num_predict). */
   maxTokens: number;
+  /** Context window in tokens (Ollama num_ctx); capped at the model's own limit. */
+  contextWindow: number;
   temperature: number;
   systemPrompt: string;
   workingDirectory: string;
