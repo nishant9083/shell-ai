@@ -165,3 +165,8 @@ description: How to cut a release of this project (versioning, changelog, tags, 
 ```
 
 Put skills in `.shell-ai/skills/` (project) or `~/.shell-ai/skills/` (user). The agent loads one with the `skill` tool. `/skills` lists them.
+
+Shell AI also ships built-in skills:
+- `troubleshoot`: how the agent recovers when its own tool calls fail. It covers edit text that does not match, files changed since they were read, shell timeouts and syntax, invalid arguments, denied calls and repeated failures.
+
+A user or project skill with the same name replaces a built-in one.

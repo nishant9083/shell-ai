@@ -1,9 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 
 import { z } from 'zod';
 
-import { projectRoot, shellAIHome } from '../store/paths.js';
+import { projectRoot, readJsonFile, shellAIHome } from '../store/paths.js';
 import { AgentTool, defineTool, fail, ok } from '../tools/tool.js';
 import { logger } from '../utils/logger.js';
 
@@ -16,6 +17,9 @@ import { parseFrontmatter } from './commands.js';
  *
  *   .shell-ai/skills/release/SKILL.md      (project)
  *   ~/.shell-ai/skills/pdf-forms/SKILL.md  (user)
+ *   <@shell-ai/core>/skills/troubleshoot/   (built in, shipped with the package)
+ *
+ * A user or project skill with the same name replaces a built-in one.
  *
  *   ---
  *   name: release
@@ -29,13 +33,32 @@ export interface Skill {
   description: string;
   dir: string;
   file: string;
-  scope: 'user' | 'project';
+  scope: SkillScope;
 }
 
-export function skillDirs(
-  cwd: string = process.cwd()
-): { dir: string; scope: 'user' | 'project' }[] {
+export type SkillScope = 'builtin' | 'user' | 'project';
+
+/**
+ * Skills shipped with the package, in <package root>/skills. This module sits at
+ * src/extensions/ in development and tests and at dist/src/extensions/ once built, and the
+ * build also copies package.json into dist/, so find the root by the package's name.
+ */
+export function builtinSkillsDir(): string {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    const manifest = readJsonFile<{ name?: string }>(path.join(dir, 'package.json'), {});
+    if (manifest.name === '@shell-ai/core' && fs.existsSync(path.join(dir, 'skills')))
+      return path.join(dir, 'skills');
+    const parent = path.dirname(dir);
+    if (parent === dir) return path.join(dir, 'skills');
+    dir = parent;
+  }
+}
+
+/** Skill folders in load order: later scopes replace earlier skills of the same name. */
+export function skillDirs(cwd: string = process.cwd()): { dir: string; scope: SkillScope }[] {
   return [
+    { dir: builtinSkillsDir(), scope: 'builtin' },
     { dir: path.join(shellAIHome(), 'skills'), scope: 'user' },
     { dir: path.join(projectRoot(cwd), '.shell-ai', 'skills'), scope: 'project' },
   ];

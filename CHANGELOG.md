@@ -36,7 +36,7 @@ A rewrite of the agent, tools and terminal UI. See the [documentation](docs/READ
   - MCP in the standard `mcpServers` format, with resources, prompts and `${VAR}` expansion; `shell-ai mcp add|list|get|remove`.
   - Custom slash commands from Markdown.
   - Hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
-  - Subagents and skills.
+  - Subagents and skills, including a built-in `troubleshoot` skill that helps the agent recover when its own tool calls fail.
 - **Logging and setup:** structured JSONL logs with secret redaction, live config reload, and first-run model download.
 - **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`). qwen3.5:9b passes all 9 runnable tasks (the Python task needs Python installed).
 - **Documentation:** new guides in `docs/` (getting started, usage, tools and permissions, configuration, extending, troubleshooting, architecture); README, CONTRIBUTING, TESTING and SECURITY rewritten for 2.0.
