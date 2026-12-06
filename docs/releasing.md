@@ -39,6 +39,29 @@ No npm token is needed; npm publishing uses OIDC.
 
 Run `npx changeset status` to see what the next release will contain.
 
+## Preview releases
+
+2.0 is released as previews first. `.changeset/pre.json` puts Changesets in
+prerelease mode with the `preview` tag. While it is there:
+
+- Version Packages PRs produce prerelease versions: `2.0.0-preview.0`, then
+  `2.0.0-preview.1` for the next release, and so on. Add Changesets as usual.
+- Packages are published under the `preview` npm dist-tag, so `latest` (and a
+  plain `npm install -g @shell-ai/cli`) stays on the last stable release.
+  Testers install with `npm install -g @shell-ai/cli@preview`.
+- `main` holds the preview code, so no stable 1.x release can be made from it
+  in the meantime.
+
+To release the stable version:
+
+1. Run `npx changeset pre exit` and remove the preview note from the README's
+   Quick start.
+2. Merge to `main`. The next Version Packages PR bumps to `2.0.0` and
+   publishes it under `latest`.
+
+To start previews for a later major version, run `npx changeset pre enter
+preview` before merging its first Changeset to `main`.
+
 ## Versions
 
 Changesets keeps Core and CLI on independent versions. A Core-only Changeset

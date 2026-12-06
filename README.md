@@ -41,6 +41,8 @@ https://github.com/user-attachments/assets/12a96147-797e-48a2-9fa3-3824d5b050fe
 
 ## Quick start
 
+> **2.0 is in preview.** Until it is released, `npm install -g @shell-ai/cli` installs 1.x. To try 2.0, install `@shell-ai/cli@preview`.
+
 ```bash
 npm install -g @shell-ai/cli
 ollama pull qwen3.5:9b
