@@ -96,6 +96,11 @@ export interface AppConfig {
   think?: boolean;
   /** Optional smaller model for summaries and subagents (defaults to currentModel). */
   models?: { fast?: string; embed?: string };
+  /**
+   * Models that can see images, by name or glob pattern (e.g. `qwen2.5-vl*`). Needed for
+   * OpenAI-compatible servers, which do not report it; Ollama detects vision itself.
+   */
+  visionModels?: string[];
   /** User hooks (see extensions/hooks.ts). */
   hooks?: Partial<
     Record<

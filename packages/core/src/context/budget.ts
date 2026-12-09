@@ -5,6 +5,12 @@ import { ProviderMessage, ToolSpec } from '../provider/types.js';
  * recalibrated from the real prompt token counts the server reports.
  */
 
+/**
+ * Rough prompt cost of one image. It depends on the model and the image size (local
+ * vision models use roughly 250 to 1500 tokens), so this errs on the high side.
+ */
+export const IMAGE_TOKENS = 1000;
+
 export class TokenEstimator {
   private charsPerToken = 4;
 
@@ -17,7 +23,8 @@ export class TokenEstimator {
     if (message.role === 'assistant') {
       chars += message.toolCalls ? JSON.stringify(message.toolCalls).length : 0;
     }
-    return Math.ceil(chars / this.charsPerToken) + 4;
+    const images = 'images' in message ? (message.images?.length ?? 0) : 0;
+    return Math.ceil(chars / this.charsPerToken) + 4 + images * IMAGE_TOKENS;
   }
 
   estimateMessages(messages: ProviderMessage[]): number {

@@ -135,7 +135,9 @@ export class AgentAdapter {
     this.configManager = props.configManager;
     this.appendSystemPrompt = props.appendSystemPrompt;
     const config = this.configManager.getConfig();
-    this.provider = createProvider(config);
+    this.provider = createProvider(config, {
+      visionModels: () => this.configManager.getConfig().visionModels,
+    });
     this.sessions = props.sessionStore ?? new SessionStore();
     this.facts = props.factStore ?? getFactStore();
     this.mcpManager = props.mcpManager;
@@ -410,6 +412,8 @@ export class AgentAdapter {
       if (next.permissions?.mode) this.agent.permissions.setMode(next.permissions.mode);
     }
     if (has('hooks')) this.reloadHooks();
+    // Look the model up again so a changed visionModels list applies from the next request.
+    if (has('visionModels')) this.agent.setModel(this.agent.getModel());
     if (has('enabledTools')) this.refreshTools();
     if (has('currentModel') && next.currentModel && next.currentModel !== this.agent.getModel()) {
       void this.setModel(next.currentModel);
@@ -620,12 +624,14 @@ export class AgentAdapter {
     try {
       await this.refreshPrompt();
       for await (const event of this.agent.run(input, this.controller.signal)) {
-        if (event.type === 'usage') {
+        if (event.type === 'context') {
           this.lastUsage = {
-            contextUsed: event.contextUsed,
-            contextWindow: event.contextWindow,
-            tokensPerSecond: event.usage.tokensPerSecond,
+            contextUsed: event.used,
+            contextWindow: event.limit,
+            tokensPerSecond: this.lastUsage?.tokensPerSecond,
           };
+        } else if (event.type === 'usage' && this.lastUsage) {
+          this.lastUsage = { ...this.lastUsage, tokensPerSecond: event.usage.tokensPerSecond };
         }
         yield event;
       }

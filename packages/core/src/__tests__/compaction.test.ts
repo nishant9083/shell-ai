@@ -1,13 +1,33 @@
 import { describe, expect, it } from 'vitest';
 
 import { ProviderMessage } from '../provider/types.js';
-import { extractSnapshot, pruneToolOutputs, recentTurnsStart, renderTranscript } from '../context/compaction.js';
+import {
+  extractSnapshot,
+  pruneToolOutputs,
+  recentTurnsStart,
+  renderTranscript,
+} from '../context/compaction.js';
 
 import { MockProvider, call, collect, done, makeAgent, makeTool, text } from './helpers.js';
 
 const big = (n: number) => 'x'.repeat(n);
 
 describe('compaction helpers', () => {
+  it('prunes old images from tool results, even short ones', () => {
+    const { messages, pruned } = pruneToolOutputs(
+      [
+        { role: 'tool', toolCallId: 'a', toolName: 'read_file', content: 'Image', images: ['x'] },
+        { role: 'tool', toolCallId: 'b', toolName: 'read_file', content: 'Image', images: ['y'] },
+      ],
+      1
+    );
+
+    expect(pruned).toBe(1);
+    expect(messages[0]).not.toHaveProperty('images');
+    expect(messages[0].content).toContain('Earlier image from read_file');
+    expect(messages[1]).toHaveProperty('images');
+  });
+
   const messages: ProviderMessage[] = [
     { role: 'user', content: 'one' },
     { role: 'assistant', content: '', toolCalls: [{ id: 'a', name: 'file-read', arguments: {} }] },
@@ -31,9 +51,9 @@ describe('compaction helpers', () => {
 
   it('renders a transcript and extracts the snapshot', () => {
     expect(renderTranscript(messages, 50)).toContain('TOOL RESULT (file-read)');
-    expect(extractSnapshot('<scratchpad>notes</scratchpad>\n<state_snapshot>S</state_snapshot>')).toBe(
-      '<state_snapshot>S</state_snapshot>'
-    );
+    expect(
+      extractSnapshot('<scratchpad>notes</scratchpad>\n<state_snapshot>S</state_snapshot>')
+    ).toBe('<state_snapshot>S</state_snapshot>');
   });
 });
 
@@ -59,12 +79,17 @@ describe('Agent compaction and session hooks', () => {
 
     expect(events.find(e => e.type === 'compaction')).toMatchObject({ method: 'prune' });
     const last = provider.requests.at(-1)!.messages;
-    expect(last.some(m => m.role === 'tool' && m.content.startsWith('[Earlier output of'))).toBe(true);
+    expect(last.some(m => m.role === 'tool' && m.content.startsWith('[Earlier output of'))).toBe(
+      true
+    );
   });
 
   it('does not summarize on every step when the current turn is what is large', async () => {
     const read = makeTool('file-read', 'read', () => big(5000));
-    const steps = Array.from({ length: 5 }, (_, i) => [call('file-read', { path: `f${i}` }), done()]);
+    const steps = Array.from({ length: 5 }, (_, i) => [
+      call('file-read', { path: `f${i}` }),
+      done(),
+    ]);
     const provider = new MockProvider(
       [
         [text('hello'), done()],

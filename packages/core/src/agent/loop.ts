@@ -331,10 +331,14 @@ export class Agent {
   private async *autoCompact(
     turn: ProviderMessage[],
     budget: number,
+    fixed: number,
     signal: AbortSignal
   ): AsyncGenerator<AgentEvent, ProviderMessage[]> {
     if (this.options.autoCompact === false) return turn;
-    const limit = budget * (this.options.compactThreshold ?? 0.8);
+    // The threshold applies to the whole prompt, system prompt and tools included, the same
+    // measure the context gauge shows; only the conversation part can be shrunk.
+    const threshold = this.options.compactThreshold ?? 0.8;
+    const limit = Math.max(budget / 2, threshold * (budget + fixed) - fixed);
     const total = () => this.estimator.estimateMessages([...this.history, ...turn]);
     const beforeTokens = total();
     if (beforeTokens <= limit) return turn;
@@ -409,6 +413,8 @@ export class Agent {
     const failures = new Map<string, number>();
     let emptyAnswerRetried = false;
     let disableThinking = false;
+    let overflowRetried = false;
+    let budgetScale = 1;
     let reason: TurnEndReason = 'complete';
 
     yield { type: 'turn_start', turnId, model: this.options.model };
@@ -466,10 +472,19 @@ export class Agent {
         const fixed =
           this.estimator.estimateText(system) +
           (useNativeTools ? this.estimator.estimateTools(toolSpecs) : 0);
-        const budget = Math.max(1024, contextWindow - fixed - outputReserve);
-        turn = yield* this.autoCompact(turn, budget, signal);
+        // Room for the prompt: the window less the space kept for the reply. After the
+        // server reported an overflow, aim lower, since the estimate was evidently short.
+        const promptLimit = contextWindow - outputReserve;
+        const budget = Math.max(1024, Math.floor(promptLimit * budgetScale) - fixed);
+        turn = yield* this.autoCompact(turn, budget, fixed, signal);
         const conversation = trimToBudget([...this.history, ...turn], budget, this.estimator);
         const messages: ProviderMessage[] = [{ role: 'system', content: system }, ...conversation];
+        yield {
+          type: 'context',
+          used: fixed + this.estimator.estimateMessages(conversation),
+          limit: promptLimit,
+          estimated: true,
+        };
 
         const request: ChatRequest = {
           model: this.options.model,
@@ -486,7 +501,25 @@ export class Agent {
         };
 
         const started = Date.now();
-        const result: ModelResult = yield* this.callModel(request, signal);
+        let result: ModelResult;
+        try {
+          result = yield* this.callModel(request, signal);
+        } catch (error) {
+          // The prompt did not fit after all (the token estimate ran short): shrink the
+          // budget, which compacts and trims harder, and try once more.
+          if (
+            error instanceof ShellAIError &&
+            error.code === 'CONTEXT_OVERFLOW' &&
+            !overflowRetried
+          ) {
+            overflowRetried = true;
+            budgetScale = 0.6;
+            logger.warn('Context overflow; retrying with a smaller prompt', 'agent', { turnId });
+            yield { type: 'status', message: 'The prompt did not fit; shrinking it and retrying…' };
+            continue;
+          }
+          throw error;
+        }
         const inline = splitInlineThinking(result.text);
         let text = inline.text;
         const thinking = [result.thinking, inline.thinking].filter(Boolean).join('\n');
@@ -531,6 +564,12 @@ export class Agent {
             contextUsed: result.usage.promptTokens + result.usage.completionTokens,
             contextWindow,
           };
+          yield {
+            type: 'context',
+            used: result.usage.promptTokens + result.usage.completionTokens,
+            limit: contextWindow - outputReserve,
+            estimated: false,
+          };
         }
         logger.info('Model call', 'agent', {
           turnId,
@@ -557,18 +596,21 @@ export class Agent {
 
         const outcome = yield* this.executeTools(toolCalls, signal, failures, turnId, input);
         turn.push(...outcome.messages);
-        if (outcome.loopDetected) {
+        if (outcome.loop) {
           reason = 'loop_detected';
-          yield {
-            type: 'error',
-            error: new ShellAIError(
-              'LOOP_DETECTED',
-              'The agent kept repeating a failing tool call',
-              {
-                hint: 'Stopped to avoid a loop. Rephrase the request or give more detail.',
-              }
-            ),
-          };
+          const error =
+            outcome.loop === 'denied'
+              ? new ShellAIError(
+                  'LOOP_DETECTED',
+                  'The agent kept proposing a tool call that was denied',
+                  {
+                    hint: 'Stopped so it does not keep asking. Tell it what to do instead, or allow the call.',
+                  }
+                )
+              : new ShellAIError('LOOP_DETECTED', 'The agent kept repeating a failing tool call', {
+                  hint: 'Stopped to avoid a loop. Rephrase the request or give more detail.',
+                });
+          yield { type: 'error', error };
           break;
         }
       }
@@ -688,14 +730,17 @@ export class Agent {
     failures: Map<string, number>,
     turnId: string,
     task: string
-  ): AsyncGenerator<AgentEvent, { messages: ProviderMessage[]; loopDetected: boolean }> {
+  ): AsyncGenerator<AgentEvent, { messages: ProviderMessage[]; loop?: 'failing' | 'denied' }> {
     const prepared = calls.map(call => this.prepare(call));
     const results = new Map<string, ToolResult>();
+    // Calls refused by a rule, a hook or the user: counted apart from calls that failed.
+    const denied = new Set<string>();
     const ctx = {
       signal,
       cwd: this.options.cwd?.() ?? process.cwd(),
       turnId: this.options.checkpointTurnId?.() ?? turnId,
       agentId: this.options.agentId,
+      vision: this.modelInfo?.capabilities.vision ?? false,
     };
 
     // Consecutive read-only calls run in parallel; anything else runs alone, in order.
@@ -728,6 +773,7 @@ export class Agent {
         if (decision.behavior === 'deny') {
           yield { type: 'tool_denied', id: p.call.id, name: p.tool.name, reason: decision.reason };
           results.set(p.call.id, errorResult(`${decision.reason} Do not retry this call.`));
+          denied.add(p.call.id);
           continue;
         }
         // PreToolUse hooks can block a call or pre-approve it (never override a deny above),
@@ -746,6 +792,7 @@ export class Agent {
               reason: `Blocked by hook: ${pre.block}`,
             };
             results.set(p.call.id, errorResult(`A hook blocked this call: ${pre.block}`));
+            denied.add(p.call.id);
             continue;
           }
           preApproved = pre.allow === true;
@@ -798,6 +845,7 @@ export class Agent {
                   `The user denied this tool call.${feedback} Do not retry it; follow the user's guidance.`
               )
             );
+            denied.add(p.call.id);
             continue;
           }
           if (response.decision === 'allow_session') {
@@ -892,22 +940,24 @@ export class Agent {
       }
     }
 
-    let loopDetected = false;
+    let loop: 'failing' | 'denied' | undefined;
     const messages: ProviderMessage[] = prepared.map(p => {
       const result = results.get(p.call.id) ?? errorResult('Tool did not run');
       if (!result.ok) {
-        const signature = `${p.call.name}:${JSON.stringify(p.call.arguments)}`;
+        const kind = denied.has(p.call.id) ? 'denied' : 'failing';
+        const signature = `${kind}:${p.call.name}:${JSON.stringify(p.call.arguments)}`;
         const count = (failures.get(signature) ?? 0) + 1;
         failures.set(signature, count);
-        if (count >= SAME_FAILURE_LIMIT) loopDetected = true;
+        if (count >= SAME_FAILURE_LIMIT) loop ??= kind;
       }
       return {
         role: 'tool',
         toolCallId: p.call.id,
         toolName: p.call.name,
         content: result.content,
+        ...(result.images?.length ? { images: result.images } : {}),
       };
     });
-    return { messages, loopDetected };
+    return { messages, loop };
   }
 }

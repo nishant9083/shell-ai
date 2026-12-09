@@ -906,7 +906,7 @@ Everything runs locally; nothing is billed.`,
         kind: 'text',
         markdown: true,
         text: `- **Model:** ${agent.getModel()} on ${config.ollamaUrl} (${config.provider ?? 'ollama'})
-- **Context:** ${usage ? `${usage.contextUsed} / ${usage.contextWindow} tokens` : `${agent.getContextWindow()} token window`}
+- **Context:** ${usage ? `${usage.contextUsed} / ${usage.contextWindow} prompt tokens (${Math.round((usage.contextUsed / usage.contextWindow) * 100)}%; older turns are summarized at 80%) in a ${agent.getContextWindow()} token window` : `${agent.getContextWindow()} token window`}
 - **Permission mode:** ${adapter.getMode()}
 - **Shells:** ${(env.shells ?? []).map(s => s.name).join(', ') || 'none'}
 - **Scratch folder:** \`${adapter.getTempDir()}\`

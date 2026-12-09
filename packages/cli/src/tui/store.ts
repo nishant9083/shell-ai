@@ -341,9 +341,20 @@ function reduceAgentEvent(state: AppState, event: AgentEvent): AppState {
         ...state,
         turnTokens: (state.turnTokens ?? 0) + (event.usage.completionTokens ?? 0),
         usage: {
-          contextUsed: event.contextUsed,
-          contextWindow: event.contextWindow,
+          contextUsed: state.usage?.contextUsed ?? event.contextUsed,
+          contextWindow: state.usage?.contextWindow ?? event.contextWindow,
           tokensPerSecond: event.usage.tokensPerSecond,
+        },
+      };
+    case 'context':
+      // The gauge measures the prompt against its room (window less the reply reserve),
+      // the same measure auto-compaction uses, so it reads about 80% when that starts.
+      return {
+        ...state,
+        usage: {
+          contextUsed: event.used,
+          contextWindow: event.limit,
+          tokensPerSecond: state.usage?.tokensPerSecond,
         },
       };
     case 'compaction':

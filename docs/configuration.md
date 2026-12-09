@@ -50,6 +50,7 @@ You can also view and change settings in the app with `/config` (a picker), or w
 | `think` | `true` | Let reasoning models think before answering. `false` is faster. |
 | `models.fast` | main model | A smaller model for conversation summaries, subagents and the `auto` mode reviewer |
 | `models.embed` | — | Embedding model (e.g. `nomic-embed-text`). Turns on the `semantic_search` tool. |
+| `visionModels` | `[]` | Models that can see images, by name or pattern, e.g. `["qwen2.5-vl*", "gemma-3-*"]`. Needed with `openai-compat`, since those servers don't report it. Ollama detects vision itself. |
 | `permissions.mode` | `"auto"` | Starting permission mode: `auto`, `manual`, `plan` or `bypass` (the old names `default` and `acceptEdits` mean `manual` and `auto`) |
 | `permissions.allow` / `permissions.deny` | `[]` | Permission rules; see [Tools and permissions](tools-and-permissions.md#rules) |
 | `theme` | `"dark"` | `dark`, `light`, `high-contrast` or `mono` |

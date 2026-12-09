@@ -319,6 +319,8 @@ function toolMeta(tool: ToolView): string {
   }
   if (tool.autoApproved) parts.push('auto-approved');
   if (tool.name === 'read_file' && display?.lines) parts.push(`${display.lines} lines`);
+  if (tool.name === 'read_file' && display?.image)
+    parts.push(`image, ${Math.max(1, Math.round((display.bytes ?? 0) / 1024))} KB`);
   if ((tool.name === 'grep' && display?.matches) || (tool.name === 'glob' && display?.count)) {
     const n = display.matches ?? display.count;
     parts.push(`${n} result${n === 1 ? '' : 's'}`);

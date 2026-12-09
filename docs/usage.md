@@ -15,7 +15,7 @@
 ╭──────────────────────────────────────────────────╮
 │ › Ask anything, / for commands, @ to attach a file │
 ╰──────────────────────────────────────────────────╯
-qwen3.5:9b · default · ctx 34% · 41 tok/s · main
+qwen3.5:9b · auto · ctx 34% · 41 tok/s · main
 ```
 
 - The conversation flows into your terminal's normal scrollback, so you can scroll, select and copy with your terminal's usual tools.
@@ -23,7 +23,7 @@ qwen3.5:9b · default · ctx 34% · 41 tok/s · main
 - The status line shows:
   - the model
   - the permission mode
-  - how full the context window is (yellow at 70%, red at 90%)
+  - how full the prompt is, out of the context window less the space kept for the reply (yellow at 70%, red at 90%). Older turns are compacted when it reaches 80%.
   - generation speed
   - the git branch
 
@@ -129,6 +129,7 @@ Inside the app, `/resume` opens a picker. A resumed session shows its earlier tr
 ## Context and memory
 
 - **Context window:** long conversations are compacted automatically. Old tool output is cleared first, then older turns are summarized. `/compact` does this on demand, and `/context` shows what is using the space.
+- **Images:** with a vision model (the `/model` picker shows a vision badge; on OpenAI-compatible servers, list it in [`visionModels`](configuration.md)), the agent can look at image files: give it the path, for example `what's wrong in ./screenshot.png?`, or drag the file into the terminal. It opens png, jpg, gif and webp files up to 10 MB. Images count toward the context, are removed with old tool output when space runs low, and aren't kept in saved sessions.
 - **Instruction files:** `AGENTS.md` (or `SHELLAI.md`) are included in every request. They are read from `~/.shell-ai/`, from the project root, and from folders down to where you started Shell AI.
 - **Saved facts:** the agent can remember facts with its memory tools, or you can add them with `/memory add`. Relevant ones are attached to your messages automatically.
 - **Repository map:** a short list of the most important files and their definitions is part of the prompt, so the agent knows where things are before it searches.

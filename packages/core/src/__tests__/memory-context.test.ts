@@ -250,6 +250,24 @@ describe('SessionStore', () => {
     expect(sessions.latest()?.id).toBe(s.id);
   });
 
+  it('leaves images out of the saved transcript, with a note in their place', () => {
+    const sessions = new SessionStore(path.join(tmp, 'sessions-img'));
+    const s = sessions.create('m');
+    s.append([
+      {
+        role: 'tool',
+        toolCallId: 'a',
+        toolName: 'read_file',
+        content: 'Image a.png',
+        images: ['data:image/png;base64,AAAA'],
+      },
+    ]);
+
+    const [message] = sessions.load(s.id)!.messages as any[];
+    expect(message.images).toBeUndefined();
+    expect(message.content).toContain('not kept in the saved session');
+  });
+
   it('survives a torn final line after a crash', () => {
     const dir = path.join(tmp, 'sessions2');
     const sessions = new SessionStore(dir);

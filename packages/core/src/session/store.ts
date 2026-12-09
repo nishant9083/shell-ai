@@ -46,6 +46,18 @@ function titleFrom(messages: ProviderMessage[]): string | undefined {
   return text.length > 80 ? `${text.slice(0, 77)}…` : text;
 }
 
+/**
+ * Images are left out of saved transcripts: they are large, and a resumed session can
+ * open the file again. A note in their place says what was there.
+ */
+function withoutImages(message: ProviderMessage): ProviderMessage {
+  if ((message.role !== 'user' && message.role !== 'tool') || !message.images?.length)
+    return message;
+  const { images, ...rest } = message;
+  const note = `[${images.length === 1 ? 'An image was' : `${images.length} images were`} shown here; not kept in the saved session.]`;
+  return { ...rest, content: `${message.content}\n${note}` };
+}
+
 export class Session {
   constructor(
     private store: SessionStore,
@@ -68,14 +80,15 @@ export class Session {
 
   /** Record messages added to the history. */
   append(messages: ProviderMessage[]): void {
-    for (const message of messages) this.write({ type: 'message', message });
+    for (const message of messages)
+      this.write({ type: 'message', message: withoutImages(message) });
     this.meta.messageCount += messages.length;
     this.touch(messages);
   }
 
   /** Record that the history was replaced (e.g. by compaction). */
   reset(messages: ProviderMessage[]): void {
-    this.write({ type: 'reset', messages });
+    this.write({ type: 'reset', messages: messages.map(withoutImages) });
     this.meta.messageCount = messages.length;
     this.touch(messages);
   }

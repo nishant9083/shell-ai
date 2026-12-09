@@ -4,7 +4,7 @@
 
 | Tool | What it does | Asks first? |
 | --- | --- | --- |
-| `read_file` | Read a file with line numbers; supports line ranges | No |
+| `read_file` | Read a file with line numbers; supports line ranges. Also opens images (png, jpg, gif, webp, up to 10 MB) when the model has vision | No |
 | `list_dir` | Directory tree, skipping ignored files | No |
 | `glob` | Find files by name pattern | No |
 | `grep` | Regex search in files (uses ripgrep when installed) | No |

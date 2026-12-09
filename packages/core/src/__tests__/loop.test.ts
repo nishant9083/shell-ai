@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { PermissionEngine } from '../permissions/engine.js';
-import { ProviderUnavailableError } from '../errors/index.js';
+import { AgentTool } from '../tools/tool.js';
+import { ContextOverflowError, ProviderUnavailableError } from '../errors/index.js';
 
 import { MockProvider, call, collect, done, makeAgent, makeTool, text } from './helpers.js';
 
@@ -250,6 +251,101 @@ describe('Agent loop', () => {
 
     expect(events.at(-1)).toEqual({ type: 'done', reason: 'loop_detected' });
     expect(provider.requests).toHaveLength(3);
+  });
+
+  it('stops with its own message when the model keeps proposing a denied call', async () => {
+    const write = makeTool('file-write', 'write');
+    const provider = new MockProvider([[call('file-write', { path: 'x' }), done()]]);
+    const { agent } = makeAgent(provider, [write], undefined, {
+      permissions: new PermissionEngine({ mode: 'plan' }),
+    });
+
+    const events = await collect(agent.run('change x'));
+
+    expect(provider.requests).toHaveLength(3);
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'loop_detected' });
+    const error = events.find(e => e.type === 'error') as any;
+    expect(error.error.message).toBe('The agent kept proposing a tool call that was denied');
+  });
+
+  it('counts a denial apart from failures of the same call', async () => {
+    const shell = makeTool('shell-exec', 'exec', () => {
+      throw new Error('exit 1');
+    });
+    const failing = [call('shell-exec', { command: 'make' }), done()];
+    const provider = new MockProvider([failing, failing, failing, [text('gave up'), done()]]);
+    let asked = 0;
+    // Denied once, then allowed and failing twice: neither count reaches the limit.
+    const { agent } = makeAgent(provider, [shell], () =>
+      asked++ === 0 ? { decision: 'deny' } : { decision: 'allow' }
+    );
+
+    const events = await collect(agent.run('build'));
+
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'complete' });
+  });
+
+  it('shrinks the prompt and retries once when the server reports a context overflow', async () => {
+    const provider = new MockProvider([
+      new ContextOverflowError('too long'),
+      [text('fits now'), done()],
+    ]);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('hi'));
+
+    expect(provider.requests).toHaveLength(2);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'assistant_message', text: 'fits now' })
+    );
+  });
+
+  it('ends the turn when the prompt still does not fit after shrinking', async () => {
+    const provider = new MockProvider([new ContextOverflowError('too long')]);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('hi'));
+
+    expect(provider.requests).toHaveLength(2);
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'error' });
+  });
+
+  it('reports context fill against the prompt room, estimated before a call and exact after', async () => {
+    const provider = new MockProvider([[text('hi'), done(500, 20)]], undefined, 8192);
+    const { agent } = makeAgent(provider, []);
+
+    const events = await collect(agent.run('hi'));
+
+    // The reply reserve is the smaller of maxTokens and a quarter of the window.
+    const contexts = events.filter(e => e.type === 'context') as any[];
+    expect(contexts[0]).toMatchObject({ estimated: true, limit: contexts[1].limit });
+    expect(contexts[1]).toMatchObject({ estimated: false, used: 520 });
+    expect(contexts[1].limit).toBeLessThan(8192);
+  });
+
+  it('passes images from tools to a vision model, and tells tools whether it can see', async () => {
+    const seen: (boolean | undefined)[] = [];
+    const look: AgentTool = {
+      ...makeTool('look', 'read'),
+      run: async (_input, ctx) => {
+        seen.push(ctx.vision);
+        return { ok: true, content: 'Image a.png', images: ['data:image/png;base64,AAAA'] };
+      },
+    };
+    const script = () => [
+      [call('look', { path: 'a.png' }), done()],
+      [text('a cat'), done()],
+    ];
+    const vision = new MockProvider(script(), { tools: true, vision: true, thinking: false });
+    await collect(makeAgent(vision, [look]).agent.run('what is it?'));
+    const blind = new MockProvider(script());
+    await collect(makeAgent(blind, [look]).agent.run('what is it?'));
+
+    expect(seen).toEqual([true, false]);
+    expect(vision.requests[1].messages.at(-1)).toMatchObject({
+      role: 'tool',
+      images: ['data:image/png;base64,AAAA'],
+    });
   });
 
   it('retries transient provider errors before any output', async () => {

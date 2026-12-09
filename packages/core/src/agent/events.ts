@@ -22,6 +22,12 @@ export type AgentEvent =
   /** The agent's checklist changed. */
   | { type: 'todos'; items: TodoItem[] }
   | { type: 'usage'; usage: Usage; contextUsed: number; contextWindow: number }
+  /**
+   * How full the prompt is: tokens in use against the room for the prompt (the context
+   * window less the space kept for the reply). Estimated before each model call, then
+   * the server's count after it. Auto-compaction starts at 80% of the limit.
+   */
+  | { type: 'context'; used: number; limit: number; estimated: boolean }
   /** The conversation was shrunk to fit the context window. */
   | {
       type: 'compaction';

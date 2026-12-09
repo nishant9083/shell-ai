@@ -17,6 +17,23 @@ export interface FileToolServices {
 const DEFAULT_READ_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
 
+/** Image files read_file can show to a model with vision, by extension. */
+const IMAGE_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+};
+/** Larger images are refused: they cost a lot of context and slow local models. */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Count occurrences of a literal substring. */
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) return 0;
@@ -109,7 +126,8 @@ export function createFileTools(services: FileToolServices, scratchDir?: string)
     kind: 'read',
     description:
       'Read a text file. Returns numbered lines ("  12\\tcode"). For large files, pass offset and limit to read a range. ' +
-      'Always read a file before editing it.',
+      'Always read a file before editing it. ' +
+      'Also opens images (png, jpg, gif, webp) so you can see them, when the model supports images.',
     schema: z.object({
       path: z.string().describe('Absolute path, or relative to the working directory'),
       offset: z.number().int().min(1).optional().describe('First line to read (1-based)'),
@@ -125,6 +143,25 @@ export function createFileTools(services: FileToolServices, scratchDir?: string)
       if (!fs.existsSync(abs)) return fail(`File not found: ${abs}`);
       const stat = fs.statSync(abs);
       if (stat.isDirectory()) return fail(`${abs} is a directory. Use list_dir instead.`);
+      const mime = IMAGE_TYPES[path.extname(abs).toLowerCase()];
+      if (mime) {
+        if (!ctx.vision)
+          return fail(
+            `${abs} is an image, and the current model cannot see images. ` +
+              'Tell the user; they can switch to a model with vision support (/model).'
+          );
+        if (stat.size > MAX_IMAGE_BYTES)
+          return fail(
+            `${abs} is too large to show (${formatBytes(stat.size)}; the limit is ${formatBytes(MAX_IMAGE_BYTES)}).`
+          );
+        const data = fs.readFileSync(abs).toString('base64');
+        return {
+          ok: true,
+          content: `Image ${abs} (${mime}, ${formatBytes(stat.size)}) is attached.`,
+          display: { path: abs, image: true, bytes: stat.size },
+          images: [`data:${mime};base64,${data}`],
+        };
+      }
       const buf = fs.readFileSync(abs);
       if (isBinaryBuffer(buf))
         return fail(`${abs} is a binary file (${stat.size} bytes) and cannot be shown as text.`);

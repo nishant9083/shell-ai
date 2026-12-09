@@ -25,16 +25,22 @@ let tools: Record<string, AgentTool>;
 let services: CoreToolServices;
 let updates: ToolUpdate[];
 
-const ctx = (turnId = 't1'): ToolContext => ({
+const ctx = (turnId = 't1', vision = false): ToolContext => ({
   signal: new AbortController().signal,
   cwd: dir,
   turnId,
+  vision,
   emit: u => updates.push(u),
 });
-const run = (name: string, input: Record<string, unknown>, turnId?: string) => {
+const run = (
+  name: string,
+  input: Record<string, unknown>,
+  turnId?: string,
+  options: { vision?: boolean } = {}
+) => {
   const v = tools[name].validate(input);
   if (!v.ok) throw new Error(v.issues);
-  return tools[name].run(v.value, ctx(turnId));
+  return tools[name].run(v.value, ctx(turnId, options.vision));
 };
 const shells = detectShells();
 
@@ -65,6 +71,28 @@ describe('read_file', () => {
     fs.writeFileSync(path.join(dir, 'b.bin'), Buffer.from([0, 1, 2, 3]));
     expect((await run('read_file', { path: 'b.bin' })).ok).toBe(false);
     expect((await run('read_file', { path: 'nope.txt' })).error).toContain('not found');
+  });
+
+  it('attaches an image for a model with vision', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    fs.writeFileSync(path.join(dir, 'shot.PNG'), png);
+
+    const result = await run('read_file', { path: 'shot.PNG' }, undefined, { vision: true });
+
+    expect(result.ok).toBe(true);
+    expect(result.content).toContain('image/png');
+    expect(result.images).toEqual([`data:image/png;base64,${png.toString('base64')}`]);
+    expect(result.display).toMatchObject({ image: true, bytes: png.length });
+  });
+
+  it('explains that the model cannot see images instead of reading them as binary', async () => {
+    fs.writeFileSync(path.join(dir, 'photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0]));
+
+    const result = await run('read_file', { path: 'photo.jpg' });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('cannot see images');
+    expect(result.images).toBeUndefined();
   });
 });
 
