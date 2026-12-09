@@ -8,7 +8,7 @@ An agentic coding assistant for your terminal that runs on **local models**. She
 [![Issues](https://img.shields.io/github/issues/nishant9083/shell-ai.svg)](https://github.com/nishant9083/shell-ai/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/nishant9083/shell-ai/blob/main/CONTRIBUTING.md)
 
-https://github.com/user-attachments/assets/12a96147-797e-48a2-9fa3-3824d5b050fe
+![alt Preview](docs/images/image.png)
 
 ## Features
 
