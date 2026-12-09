@@ -86,7 +86,8 @@ export interface AppConfig {
   apiKey?: string;
   /** Tool permission policy. */
   permissions?: {
-    mode?: 'default' | 'acceptEdits' | 'plan' | 'bypass';
+    /** manual, auto (default), plan or bypass. The pre-2.0 names default and acceptEdits still work. */
+    mode?: 'manual' | 'auto' | 'plan' | 'bypass' | 'default' | 'acceptEdits';
     /** Rules like `shell(npm test*)` or `web_fetch(https://docs.python.org/**)`. */
     allow?: string[];
     deny?: string[];

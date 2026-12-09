@@ -12,7 +12,9 @@ import {
   repoMapSection,
   HookRunner,
   createSkillTool,
-  createTaskTool,
+  SubagentManager,
+  createAgentTools,
+  notificationTurn,
   environmentSection,
   instructionsSection,
   loadHooks,
@@ -22,6 +24,9 @@ import {
   trustProjectHooks,
   ModelInfo,
   PermissionMode,
+  DEFAULT_PERMISSION_MODE,
+  ToolCallReviewer,
+  createAutoReviewer,
   ProviderMessage,
   agentCommandEnv,
   createCoreTools,
@@ -50,11 +55,16 @@ import {
   logger,
   selectProfile,
   toolRegistry,
+  toolRules,
   withTurnContext,
 } from '@shell-ai/core';
 
+/** Tools that are enabled whenever `task` is. */
+const SUBAGENT_FOLLOW_UP_TOOLS = new Set(['message_agent', 'stop_agent']);
+
 /** Tools left out for small models (compact prompt profile). */
 const COMPACT_SKIP = new Set([
+  'stop_agent',
   'wikipedia_search',
   'memory_list',
   'memory_delete',
@@ -113,6 +123,11 @@ export class AgentAdapter {
   private tempDir: string;
   private mcpManager?: MCPManager;
   private hooks: HookRunner;
+  private reviewer: ToolCallReviewer;
+  private subagents: SubagentManager;
+  private currentTurnId?: string;
+  /** The mode to return to when plan mode is turned off. */
+  private modeBeforePlan: PermissionMode = DEFAULT_PERMISSION_MODE;
   private unwatchConfig?: () => void;
   private configListeners = new Set<(changed: (keyof AppConfig)[], config: AppConfig) => void>();
 
@@ -139,20 +154,28 @@ export class AgentAdapter {
     const permissions = new PermissionEngine({
       ...config.permissions,
       trustedDirs: [this.tempDir],
+      projectDir: projectRoot(this.env.cwd),
     });
     const fastModel = () => this.configManager.getConfig().models?.fast || this.agent.getModel();
+    // Auto mode's reviewer runs on the fast model when there is one.
+    this.reviewer = createAutoReviewer({ provider: this.provider, model: fastModel });
 
-    // Extension tools: subagents (task) and on-demand skills.
-    const taskTool = createTaskTool({
+    // Extension tools: subagents (task, message_agent, stop_agent) and on-demand skills.
+    this.subagents = new SubagentManager({
       provider: this.provider,
       model: fastModel,
       tools: () => this.agent.getTools(),
       permissions,
       requestApproval: request => this.approvalHandler(request),
+      reviewToolCall: (request, signal) => this.reviewer(request, signal),
+      hooks: { run: (event, payload) => this.hooks.run(event, payload) },
+      files: core.services.files,
+      currentTurnId: () => this.currentTurnId,
       context: () =>
         [environmentSection(this.env), instructionsSection(discoverInstructions(this.env.cwd))]
           .filter(Boolean)
           .join('\n\n'),
+      toolGuide: tools => toolRules(tools, this.env, this.profile),
       contextWindow: config.contextWindow,
       maxTokens: config.maxTokens,
       temperature: config.temperature,
@@ -160,7 +183,7 @@ export class AgentAdapter {
     });
     this.coreTools = [
       ...core.tools,
-      taskTool,
+      ...createAgentTools(this.subagents, () => loadSubagents(this.env.cwd)),
       createSkillTool(() => loadSkills(this.env.cwd)),
       createRepoMapTool(() => projectRoot(this.env.cwd)),
     ];
@@ -202,9 +225,16 @@ export class AgentAdapter {
       compactionModel: config.models?.fast,
       hooks: this.hooks,
       prepareUserMessage: input => this.prepareMessage(input),
+      onTurnStart: turnId => {
+        this.currentTurnId = turnId;
+        this.services.checkpoints.begin(turnId);
+      },
+      // Replies from background subagents reach the main agent mid-turn.
+      takeMessages: () => this.subagents.takeNotifications(),
       onTurnComplete: messages => this.session.append(messages),
       onHistoryReplaced: history => this.session.reset(history),
       requestApproval: request => this.approvalHandler(request),
+      reviewToolCall: (request, signal) => this.reviewer(request, signal),
     });
     this.agent.setTools(this.getEnabledTools());
 
@@ -250,7 +280,10 @@ export class AgentAdapter {
     const compactSkip = this.profile === 'compact' ? COMPACT_SKIP : new Set<string>();
     const core = this.coreTools.filter(
       t =>
-        (enabled.has(t.name) || t.name === 'semantic_search') &&
+        (enabled.has(t.name) ||
+          t.name === 'semantic_search' ||
+          // message_agent and stop_agent come with task.
+          (SUBAGENT_FOLLOW_UP_TOOLS.has(t.name) && enabled.has('task'))) &&
         (t.name !== 'skill' || hasSkills) &&
         !compactSkip.has(t.name)
     );
@@ -331,10 +364,26 @@ export class AgentAdapter {
     }));
   }
 
-  /** Stop background jobs (call on exit). */
+  /** Stop background jobs and subagents (call on exit). */
   shutdown(): Promise<void> {
     this.unwatchConfig?.();
+    this.subagents.stopAll('agent');
     return this.services.shells.killAll();
+  }
+
+  /** Subagents of this session: list, stop, and be told when they change. */
+  getSubagents(): SubagentManager {
+    return this.subagents;
+  }
+
+  /**
+   * Replies from background subagents that arrived while the main agent was idle, as the
+   * input for a turn that hands them to it; undefined when there are none.
+   */
+  takeNotificationTurn(): string | undefined {
+    const notes = this.subagents.takeNotifications();
+    if (notes.length === 0) return undefined;
+    return notificationTurn(notes);
   }
 
   /** Be told about config changes (e.g. the TUI updates its theme). */
@@ -373,19 +422,35 @@ export class AgentAdapter {
   }
 
   setMode(mode: PermissionMode): void {
+    const current = this.agent.permissions.getMode();
+    if (mode === 'plan' && current !== 'plan') this.modeBeforePlan = current;
     this.agent.permissions.setMode(mode);
   }
 
+  /** The mode that was on before plan mode, to return to when it is turned off. */
+  getModeBeforePlan(): PermissionMode {
+    return this.modeBeforePlan;
+  }
+
   /**
-   * Undo the last turn's file changes and remove that turn from the conversation.
+   * Return to the state just before the last user message: restore every file changed
+   * since then, by the agent or its subagents, and remove that turn from the conversation.
    * Returns a description of what was restored.
    */
-  undo(): string {
-    const result = this.services.checkpoints.undoLast();
+  async undo(): Promise<string> {
+    // Each user turn has one checkpoint, so they are undone together. With no turn left
+    // (e.g. after /new), restore nothing: the checkpoint would belong to another conversation.
     const input = this.agent.rewindLastTurn();
-    if (!result && input === undefined) return 'Nothing to undo.';
+    if (input === undefined) return 'Nothing to undo.';
     const parts: string[] = [];
-    if (result) {
+    // A background subagent would keep editing on top of the restored files: stop it first.
+    const stopped = this.subagents.stopAll('agent');
+    if (stopped.length) {
+      await this.subagents.waitForBackground();
+      parts.push(`Stopped ${stopped.join(', ')}.`);
+    }
+    const result = this.services.checkpoints.undoLast();
+    if (result && (result.restored.length || result.deleted.length || result.failed.length)) {
       if (result.restored.length) parts.push(`Restored: ${result.restored.join(', ')}`);
       if (result.deleted.length)
         parts.push(`Deleted (created by the agent): ${result.deleted.join(', ')}`);
@@ -397,7 +462,7 @@ export class AgentAdapter {
     } else {
       parts.push('No file changes to restore (changes made by shell commands are not tracked).');
     }
-    if (input !== undefined) parts.push('Removed the last turn from the conversation.');
+    parts.push('Removed the last turn from the conversation.');
     return parts.join('\n');
   }
 

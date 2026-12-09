@@ -8,10 +8,16 @@ import { PermissionEngine } from '@shell-ai/core';
 import { TuiController } from '../tui/controller.js';
 import { parseKeys } from '../tui/keys.js';
 import { displayUserText, messagesToItems } from '../tui/store.js';
-import { conversationMarkdown, findCommand, osc52, parseConfigValue, runCommand } from '../tui/commands.js';
+import {
+  conversationMarkdown,
+  findCommand,
+  osc52,
+  parseConfigValue,
+  runCommand,
+} from '../tui/commands.js';
 
 function fakeAdapter() {
-  let mode = 'default';
+  let mode = 'auto';
   return {
     approvalHandler: null as any,
     getAgent: () => ({
@@ -20,10 +26,14 @@ function fakeAdapter() {
       getHistory: () => [],
       estimateHistoryTokens: () => 0,
       getTools: () => [],
-      getModelInfo: async () => ({ name: 'test-model', capabilities: { tools: true, thinking: true, vision: false } }),
+      getModelInfo: async () => ({
+        name: 'test-model',
+        capabilities: { tools: true, thinking: true, vision: false },
+      }),
     }),
     getMode: () => mode,
     setMode: (m: string) => (mode = m),
+    getModeBeforePlan: () => 'auto',
     getResumedMessageCount: () => 0,
     getSessionId: () => 'session-1',
     getEnvironment: () => ({ gitBranch: 'main', shells: [] }),
@@ -38,7 +48,11 @@ function fakeAdapter() {
       name,
       contextLength: 32768,
       parameterSize: '8B',
-      capabilities: { tools: name !== 'other-model', thinking: name !== 'other-model', vision: false },
+      capabilities: {
+        tools: name !== 'other-model',
+        thinking: name !== 'other-model',
+        vision: false,
+      },
     }),
     clearHistory: vi.fn(),
     markFileRead: vi.fn(),
@@ -143,13 +157,19 @@ describe('screen, conversation and display commands', () => {
   it('rebuilds the transcript of a resumed session', () => {
     const items = messagesToItems([
       { role: 'user', content: '<memory>\n- x\n</memory>\n\nfix the bug' },
-      { role: 'assistant', content: '', toolCalls: [{ id: 'a', name: 'read_file', arguments: { path: 'a.js' } }] },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: 'a', name: 'read_file', arguments: { path: 'a.js' } }],
+      },
       { role: 'tool', toolCallId: 'a', toolName: 'read_file', content: '1\tcode' },
       { role: 'assistant', content: 'Fixed.' },
     ]);
     expect(items.map(i => i.kind)).toEqual(['user', 'tool', 'assistant']);
     expect(items[0]).toMatchObject({ text: 'fix the bug' });
-    expect(items[1]).toMatchObject({ tool: { name: 'read_file', input: { path: 'a.js' }, status: 'ok' } });
+    expect(items[1]).toMatchObject({
+      tool: { name: 'read_file', input: { path: 'a.js' }, status: 'ok' },
+    });
   });
 
   it('hides attached file contents in the displayed user text', () => {
@@ -163,7 +183,10 @@ describe('markdown lists', () => {
   it('renders compact bullets instead of indented asterisks', async () => {
     const { renderMarkdown } = await import('../tui/markdown.js');
     // eslint-disable-next-line no-control-regex
-    const plain = renderMarkdown('Checks:\n\n- first item\n- second item\n  - nested', 80).replace(/\x1b\[[0-9;]*m/g, '');
+    const plain = renderMarkdown('Checks:\n\n- first item\n- second item\n  - nested', 80).replace(
+      /\x1b\[[0-9;]*m/g,
+      ''
+    );
     const lines = plain.split('\n').filter(l => l.trim());
     expect(lines).toContain('• first item');
     expect(lines).toContain('• second item');
@@ -195,6 +218,60 @@ describe('markdown lists', () => {
   });
 });
 
+describe('markdown tables', () => {
+  // eslint-disable-next-line no-control-regex
+  const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
+  const widest = (s: string) =>
+    Math.max(
+      ...strip(s)
+        .split('\n')
+        .map(l => l.length)
+    );
+  const wide =
+    '| Area | Issues | Actions |\n|---|---|---|\n' +
+    '| Architecture | No clear separation of concerns, platform code lives in `MainActivity` and the handler. | • Add an iOS implementation of the same contract.<br>• Extract platform logic into a plugin. |\n';
+
+  it('keeps a small table at its natural size', async () => {
+    const { renderMarkdown } = await import('../tui/markdown.js');
+    const plain = strip(renderMarkdown('| a | b |\n|---|---|\n| 1 | 2 |', 80));
+    expect(plain.split('\n')).toContain('│ 1 │ 2 │');
+  });
+
+  it('wraps cells so a wide table fits the width, with <br> as a line break', async () => {
+    const { renderMarkdown } = await import('../tui/markdown.js');
+    const out = renderMarkdown(wide, 70);
+    expect(widest(out)).toBeLessThanOrEqual(70);
+    const plain = strip(out);
+    expect(plain).toMatch(/^┌/m);
+    expect(plain).not.toContain('<br>');
+    expect(plain).toMatch(/│ • Extract/);
+    expect(plain).toContain('MainActivity');
+  });
+
+  it('lists each row as "Header: value" when the columns cannot fit', async () => {
+    const { renderMarkdown } = await import('../tui/markdown.js');
+    const out = renderMarkdown(wide, 30);
+    expect(widest(out)).toBeLessThanOrEqual(30);
+    expect(strip(out)).toContain('│ Area: Architecture');
+  });
+
+  it('breaks words longer than a column instead of cutting them off', async () => {
+    const { renderTable } = await import('../tui/markdown.js');
+    const path = 'packages/core/src/extensions/skills.ts';
+    const out = strip(
+      renderTable(['File', 'Note'], [[path, 'a long note that needs wrapping here']], 40)
+    );
+    expect(widest(out)).toBeLessThanOrEqual(40);
+    expect(out).not.toContain('…');
+    const firstColumn = out
+      .split('\n')
+      .filter(l => l.startsWith('│'))
+      .map(l => l.split('│')[1].trim())
+      .join('');
+    expect(firstColumn).toBe(`File${path}`);
+  });
+});
+
 describe('command helpers', () => {
   it('parses and validates config values', () => {
     expect(parseConfigValue('temperature', '0.2')).toEqual({ ok: true, value: 0.2 });
@@ -212,7 +289,11 @@ describe('command helpers', () => {
     const md = conversationMarkdown(
       [
         { role: 'user', content: 'hello' },
-        { role: 'assistant', content: 'Hi!', toolCalls: [{ id: 'a', name: 'glob', arguments: { pattern: '*.ts' } }] },
+        {
+          role: 'assistant',
+          content: 'Hi!',
+          toolCalls: [{ id: 'a', name: 'glob', arguments: { pattern: '*.ts' } }],
+        },
         { role: 'tool', toolCallId: 'a', toolName: 'glob', content: 'a.ts' },
       ],
       { model: 'm', session: 's' }
@@ -225,9 +306,28 @@ describe('command helpers', () => {
   it('builds a per-turn timeline from log entries', async () => {
     const { traceText } = await import('../tui/commands.js');
     const logs = [
-      { message: 'Model call', source: 'agent', details: { turnId: 't1', ms: 2000, promptTokens: 900, completionTokens: 40, tokensPerSecond: 31, toolCalls: ['read_file'] } },
-      { message: 'Tool call', source: 'agent', details: { turnId: 't1', tool: 'read_file', ok: true, ms: 12 } },
-      { message: 'Model call', source: 'agent', details: { turnId: 't1', ms: 1500, promptTokens: 1000, completionTokens: 30 } },
+      {
+        message: 'Model call',
+        source: 'agent',
+        details: {
+          turnId: 't1',
+          ms: 2000,
+          promptTokens: 900,
+          completionTokens: 40,
+          tokensPerSecond: 31,
+          toolCalls: ['read_file'],
+        },
+      },
+      {
+        message: 'Tool call',
+        source: 'agent',
+        details: { turnId: 't1', tool: 'read_file', ok: true, ms: 12 },
+      },
+      {
+        message: 'Model call',
+        source: 'agent',
+        details: { turnId: 't1', ms: 1500, promptTokens: 1000, completionTokens: 30 },
+      },
       { message: 'Session started', source: 'cli' },
     ];
     const text = traceText(logs);

@@ -9,16 +9,42 @@ import { AgentTool } from '../tools/tool.js';
  * never sees or controls them.
  *
  * Order: built-in deny-list → deny rules → mode → allow rules → kind defaults.
+ *
+ * Modes:
+ * - manual: ask before every edit, command and network call.
+ * - auto (default): edits inside the project run without asking; any other call that would
+ *   ask is first given to a reviewer model (see auto-review.ts), which lets routine calls
+ *   through and leaves risky ones for the user.
+ * - plan: read-only.
+ * - bypass: nothing asks. The built-in deny-list and deny rules still apply.
  */
 
-export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypass';
+export type PermissionMode = 'manual' | 'auto' | 'plan' | 'bypass';
 
-export const PERMISSION_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'bypass'];
+export const PERMISSION_MODES: PermissionMode[] = ['manual', 'auto', 'plan', 'bypass'];
+
+export const DEFAULT_PERMISSION_MODE: PermissionMode = 'auto';
+
+/** Names used before 2.0: `default` is now `manual`, `acceptEdits` became `auto`. */
+const LEGACY_MODES: Record<string, PermissionMode> = { default: 'manual', acceptEdits: 'auto' };
+
+/** A mode name, current or legacy, as a mode; undefined when it is not one. */
+export function normalizePermissionMode(value: unknown): PermissionMode | undefined {
+  if (typeof value !== 'string') return undefined;
+  if ((PERMISSION_MODES as string[]).includes(value)) return value as PermissionMode;
+  return LEGACY_MODES[value];
+}
 
 export type PermissionDecision =
   | { behavior: 'allow'; reason: string }
   | { behavior: 'deny'; reason: string }
-  | { behavior: 'ask'; reason: string; suggestedRule: string };
+  | {
+      behavior: 'ask';
+      reason: string;
+      suggestedRule: string;
+      /** Auto mode: a reviewer model may allow this call before the user is asked. */
+      review?: boolean;
+    };
 
 export interface PermissionRule {
   /** Glob on the tool name, e.g. `shell-exec` or `mcp-github-*`. */
@@ -28,11 +54,14 @@ export interface PermissionRule {
 }
 
 export interface PermissionConfig {
-  mode?: PermissionMode;
+  /** Current or legacy mode name; defaults to auto. */
+  mode?: PermissionMode | string;
   allow?: string[];
   deny?: string[];
   /** Directories the agent may write to without asking (e.g. its temp folder). */
   trustedDirs?: string[];
+  /** The project folder: in auto mode, writes inside it run without asking. */
+  projectDir?: string;
 }
 
 /** Commands that are refused outright, in any mode. */
@@ -125,9 +154,11 @@ export class PermissionEngine {
   private deny: PermissionRule[];
   private sessionAllow: PermissionRule[] = [];
   private trustedDirs: string[];
+  private projectDir?: string;
 
   constructor(config: PermissionConfig = {}) {
-    this.mode = config.mode ?? 'default';
+    this.mode = normalizePermissionMode(config.mode) ?? DEFAULT_PERMISSION_MODE;
+    this.projectDir = config.projectDir ? path.resolve(config.projectDir) : undefined;
     this.allow = (config.allow ?? []).map(parseRule);
     this.deny = (config.deny ?? []).map(parseRule);
     this.trustedDirs = (config.trustedDirs ?? []).map(d => path.resolve(d));
@@ -138,10 +169,10 @@ export class PermissionEngine {
     this.trustedDirs.push(path.resolve(dir));
   }
 
-  private isTrustedWrite(tool: AgentTool, input: Record<string, unknown>): boolean {
+  private isWriteInside(dirs: string[], tool: AgentTool, input: Record<string, unknown>): boolean {
     if (tool.kind !== 'write' || typeof input.path !== 'string') return false;
     const target = path.resolve(input.path);
-    return this.trustedDirs.some(dir => {
+    return dirs.some(dir => {
       const rel = path.relative(dir, target);
       return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
     });
@@ -151,8 +182,8 @@ export class PermissionEngine {
     return this.mode;
   }
 
-  setMode(mode: PermissionMode): void {
-    this.mode = mode;
+  setMode(mode: PermissionMode | string): void {
+    this.mode = normalizePermissionMode(mode) ?? this.mode;
   }
 
   /** Allow calls matching this rule for the rest of the session. */
@@ -213,19 +244,24 @@ export class PermissionEngine {
     if ([...this.allow, ...this.sessionAllow].some(rule => ruleMatches(rule, tool, input))) {
       return { behavior: 'allow', reason: 'allowed by rule' };
     }
-    if (this.isTrustedWrite(tool, input)) {
+    if (this.isWriteInside(this.trustedDirs, tool, input)) {
       return { behavior: 'allow', reason: 'inside a trusted directory' };
     }
     if (tool.kind === 'read' || tool.kind === 'meta') {
       return { behavior: 'allow', reason: 'read-only' };
     }
-    if (this.mode === 'acceptEdits' && tool.kind === 'write') {
-      return { behavior: 'allow', reason: 'acceptEdits mode' };
+    if (
+      this.mode === 'auto' &&
+      this.projectDir &&
+      this.isWriteInside([this.projectDir], tool, input)
+    ) {
+      return { behavior: 'allow', reason: 'auto mode: edit inside the project' };
     }
     return {
       behavior: 'ask',
       reason: `${tool.kind} tool`,
       suggestedRule: suggestRule(tool, input),
+      ...(this.mode === 'auto' ? { review: true } : {}),
     };
   }
 }

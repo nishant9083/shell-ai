@@ -84,8 +84,12 @@ const IDENTITY: Record<PromptProfile, string> = {
 - Before a non-trivial change, state the plan briefly. After finishing, summarize what changed, how it was verified, and anything left open.`,
 };
 
-/** Tool guidance generated from the tools that are actually available. */
-function toolRules(tools: AgentTool[], env: EnvironmentInfo, profile: PromptProfile): string {
+/** Tool guidance generated from the tools that are actually available (also given to subagents). */
+export function toolRules(
+  tools: AgentTool[],
+  env: EnvironmentInfo,
+  profile: PromptProfile
+): string {
   const has = (name: string) => tools.some(t => t.name === name);
   const rules: string[] = [];
   const pathStyle =
@@ -130,8 +134,14 @@ function toolRules(tools: AgentTool[], env: EnvironmentInfo, profile: PromptProf
   }
   if (has('task')) {
     rules.push(
-      '- Delegate broad searches or self-contained subtasks to `task` (a subagent with its own context) so your context stays small. Give it complete instructions; it cannot see this conversation.'
+      '- Delegate broad searches or small, self-contained subtasks to `task` (a subagent with its own context) so your context stays small. Give it complete instructions; it cannot see this conversation. Never delegate the whole request or a multi-part plan in one task.',
+      '- A subagent report is input for you, not the answer. If the subagent declined, failed or finished only part, continue the work yourself or delegate a smaller piece; do not just relay its reply to the user.'
     );
+    if (has('message_agent')) {
+      rules.push(
+        "- Subagents keep their history: answer a subagent's question or give it the next piece with `message_agent` instead of starting a new one. With `background: true` you keep working while it runs; its reply arrives as an <agent_message> that is not from the user. Only one subagent runs at a time."
+      );
+    }
   }
   if (has('skill')) {
     rules.push(
@@ -221,8 +231,8 @@ function modeSection(mode: PermissionMode): string | undefined {
   switch (mode) {
     case 'plan':
       return '# Mode: plan\nYou are in plan mode. Only read-only tools are allowed. Investigate, then present a concise step-by-step plan and wait for the user to approve it. Do not try to edit files or run commands that change anything.';
-    case 'acceptEdits':
-      return '# Mode: accept edits\nFile edits are applied without asking the user. Be careful and keep changes focused.';
+    case 'auto':
+      return '# Mode: auto\nEdits inside the project run without asking. Other calls that need approval are checked by a reviewer, which lets routine work through and asks the user about risky calls. Keep changes focused on the request.';
     case 'bypass':
       return '# Mode: bypass\nTool calls run without confirmation. Be extra careful with anything destructive.';
     default:

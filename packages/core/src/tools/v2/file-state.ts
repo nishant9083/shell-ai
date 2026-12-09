@@ -9,6 +9,24 @@ import * as path from 'path';
  */
 export class FileStateTracker {
   private seen = new Map<string, { mtimeMs: number; hash: string }>();
+  private agents = new Map<string, FileStateTracker>();
+
+  /**
+   * The tracker for one agent. Each subagent has its own, so a file it read and another
+   * agent then changed counts as "modified since you last read it" for it too. The main
+   * agent (no id) uses this tracker.
+   */
+  forAgent(agentId?: string): FileStateTracker {
+    if (!agentId) return this;
+    let tracker = this.agents.get(agentId);
+    if (!tracker) this.agents.set(agentId, (tracker = new FileStateTracker()));
+    return tracker;
+  }
+
+  /** Forget a subagent's reads, e.g. when the subagent is discarded. */
+  dropAgent(agentId: string): void {
+    this.agents.delete(agentId);
+  }
 
   private key(file: string): string {
     const abs = path.resolve(file);

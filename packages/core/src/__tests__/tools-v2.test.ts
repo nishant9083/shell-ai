@@ -73,7 +73,11 @@ describe('edit_file / write_file / multi_edit', () => {
 
   it('requires reading a file before editing it', async () => {
     fs.writeFileSync(file(), 'const a = 1;\n');
-    const result = await run('edit_file', { path: file(), old_string: 'a = 1', new_string: 'a = 2' });
+    const result = await run('edit_file', {
+      path: file(),
+      old_string: 'a = 1',
+      new_string: 'a = 2',
+    });
     expect(result.ok).toBe(false);
     expect(result.error).toContain('have not read');
   });
@@ -81,21 +85,30 @@ describe('edit_file / write_file / multi_edit', () => {
   it('replaces a unique match and rejects ambiguous or missing ones', async () => {
     fs.writeFileSync(file(), 'x = 1\ny = 1\nx = 1\n');
     await run('read_file', { path: file() });
-    expect((await run('edit_file', { path: file(), old_string: 'x = 1', new_string: 'x = 2' })).error).toContain(
-      'matches 2 places'
-    );
-    expect((await run('edit_file', { path: file(), old_string: 'z = 9', new_string: 'z' })).error).toContain(
-      'not found'
-    );
+    expect(
+      (await run('edit_file', { path: file(), old_string: 'x = 1', new_string: 'x = 2' })).error
+    ).toContain('matches 2 places');
+    expect(
+      (await run('edit_file', { path: file(), old_string: 'z = 9', new_string: 'z' })).error
+    ).toContain('not found');
     const ok = await run('edit_file', { path: file(), old_string: 'y = 1', new_string: 'y = 5' });
     expect(ok.ok).toBe(true);
     expect(fs.readFileSync(file(), 'utf8')).toBe('x = 1\ny = 5\nx = 1\n');
-    await run('edit_file', { path: file(), old_string: 'x = 1', new_string: 'x = 0', replace_all: true });
+    await run('edit_file', {
+      path: file(),
+      old_string: 'x = 1',
+      new_string: 'x = 0',
+      replace_all: true,
+    });
     expect(fs.readFileSync(file(), 'utf8')).toBe('x = 0\ny = 5\nx = 0\n');
   });
 
   it('keeps CRLF line endings when the model writes \\n', () => {
-    const result = applyEdits('a\r\nb\r\nc\r\n', [{ old_string: 'a\nb', new_string: 'a\nB\nb' }], 'f');
+    const result = applyEdits(
+      'a\r\nb\r\nc\r\n',
+      [{ old_string: 'a\nb', new_string: 'a\nB\nb' }],
+      'f'
+    );
     expect(result).toEqual({ text: 'a\r\nB\r\nb\r\nc\r\n' });
   });
 
@@ -145,13 +158,34 @@ describe('edit_file / write_file / multi_edit', () => {
     expect(fs.existsSync(path.join(dir, 'new/dir/created.txt'))).toBe(false);
     expect(services.checkpoints.undoLast()).toBeUndefined();
   });
+
+  it('keeps one checkpoint per turn, so undo reverts exactly the last turn', async () => {
+    fs.writeFileSync(file(), 'v0\n');
+    services.checkpoints.begin('turn1');
+    await run('read_file', { path: file() }, 'turn1');
+    await run('edit_file', { path: file(), old_string: 'v0', new_string: 'v1' }, 'turn1');
+    // A later edit in the same turn (e.g. by a subagent) keeps the state before the turn.
+    await run('edit_file', { path: file(), old_string: 'v1', new_string: 'v2' }, 'turn1');
+    services.checkpoints.begin('turn2'); // a turn that changes no files
+
+    const second = services.checkpoints.undoLast()!;
+    expect(second).toMatchObject({ turnId: 'turn2', restored: [], deleted: [] });
+    expect(fs.readFileSync(file(), 'utf8')).toBe('v2\n');
+
+    const first = services.checkpoints.undoLast()!;
+    expect(first).toMatchObject({ turnId: 'turn1', restored: [file()] });
+    expect(fs.readFileSync(file(), 'utf8')).toBe('v0\n');
+  });
 });
 
 describe('list_dir / glob / grep', () => {
   beforeEach(() => {
     fs.outputFileSync(path.join(dir, '.gitignore'), 'build/\n*.log\n');
     fs.outputFileSync(path.join(dir, 'src/app.ts'), 'export function login() {}\n');
-    fs.outputFileSync(path.join(dir, 'src/util/helpers.ts'), '// TODO: tidy\nexport const x = 1;\n');
+    fs.outputFileSync(
+      path.join(dir, 'src/util/helpers.ts'),
+      '// TODO: tidy\nexport const x = 1;\n'
+    );
     fs.outputFileSync(path.join(dir, 'build/out.js'), 'function login() {}');
     fs.outputFileSync(path.join(dir, 'debug.log'), 'login failed');
     fs.outputFileSync(path.join(dir, 'node_modules/pkg/index.js'), 'login');
@@ -167,7 +201,10 @@ describe('list_dir / glob / grep', () => {
 
   it('glob matches by name anywhere and respects .gitignore', async () => {
     const result = await run('glob', { pattern: '*.ts' });
-    const lines = result.content.split('\n').map(l => l.replace(/\\/g, '/')).sort();
+    const lines = result.content
+      .split('\n')
+      .map(l => l.replace(/\\/g, '/'))
+      .sort();
     expect(lines).toEqual(['src/app.ts', 'src/util/helpers.ts']);
   });
 
@@ -201,23 +238,31 @@ describe('shell', () => {
     expect(pwsh.args.at(-1)).toContain('exit $LASTEXITCODE');
   });
 
-  it.each(shells.map(s => [s.name]))('runs commands, exit codes and injected env in %s', async name => {
-    const okRun = await run('shell', {
-      command: 'node -e "console.log(process.env.SHELL_AI_TMPDIR + \'|\' + process.env.GIT_TERMINAL_PROMPT)"',
-      shell: name,
-    });
-    expect(okRun.ok).toBe(true);
-    expect(okRun.content).toContain('Exit code: 0');
-    expect(okRun.content).toContain(`${path.join(dir, 'scratch')}|0`);
-    expect(updates.some(u => u.type === 'output')).toBe(true);
+  it.each(shells.map(s => [s.name]))(
+    'runs commands, exit codes and injected env in %s',
+    async name => {
+      const okRun = await run('shell', {
+        command:
+          'node -e "console.log(process.env.SHELL_AI_TMPDIR + \'|\' + process.env.GIT_TERMINAL_PROMPT)"',
+        shell: name,
+      });
+      expect(okRun.ok).toBe(true);
+      expect(okRun.content).toContain('Exit code: 0');
+      expect(okRun.content).toContain(`${path.join(dir, 'scratch')}|0`);
+      expect(updates.some(u => u.type === 'output')).toBe(true);
 
-    const failRun = await run('shell', { command: 'node -e "process.exit(3)"', shell: name });
-    expect(failRun.ok).toBe(false);
-    expect(failRun.content).toContain('Exit code: 3');
-  }, 30000);
+      const failRun = await run('shell', { command: 'node -e "process.exit(3)"', shell: name });
+      expect(failRun.ok).toBe(false);
+      expect(failRun.content).toContain('Exit code: 3');
+    },
+    30000
+  );
 
   it('stops commands that exceed the timeout', async () => {
-    const result = await run('shell', { command: 'node -e "setTimeout(()=>{}, 20000)"', timeout_ms: 1500 });
+    const result = await run('shell', {
+      command: 'node -e "setTimeout(()=>{}, 20000)"',
+      timeout_ms: 1500,
+    });
     expect(result.ok).toBe(false);
     expect(result.content).toContain('Timed out');
   }, 30000);
@@ -280,11 +325,13 @@ describe('web_fetch', () => {
   });
 
   it('fetches through the given fetch implementation', async () => {
-    const tool = createWebFetchTool((async () =>
-      new Response('<main><p>Hello docs</p></main>', {
-        status: 200,
-        headers: { 'content-type': 'text/html' },
-      })) as unknown as typeof fetch);
+    const tool = createWebFetchTool(
+      (async () =>
+        new Response('<main><p>Hello docs</p></main>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        })) as unknown as typeof fetch
+    );
     const result = await tool.run({ url: 'https://example.com' }, ctx());
     expect(result.ok).toBe(true);
     expect(result.content).toContain('Hello docs');
@@ -294,7 +341,12 @@ describe('web_fetch', () => {
 describe('environment and permissions', () => {
   it('injects non-interactive variables', () => {
     const env = agentCommandEnv('/tmp/x');
-    expect(env).toMatchObject({ SHELL_AI_TMPDIR: '/tmp/x', GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', CI: '1' });
+    expect(env).toMatchObject({
+      SHELL_AI_TMPDIR: '/tmp/x',
+      GIT_TERMINAL_PROMPT: '0',
+      PAGER: 'cat',
+      CI: '1',
+    });
   });
 
   it('creates a session temp dir and removes stale ones', () => {
@@ -310,28 +362,61 @@ describe('environment and permissions', () => {
 
   it('allows writes inside trusted directories without asking', () => {
     const engine = new PermissionEngine({ trustedDirs: [path.join(dir, 'scratch')] });
-    expect(engine.check(tools.write_file, { path: path.join(dir, 'scratch', 'a.py') }).behavior).toBe('allow');
+    expect(
+      engine.check(tools.write_file, { path: path.join(dir, 'scratch', 'a.py') }).behavior
+    ).toBe('allow');
     expect(engine.check(tools.write_file, { path: path.join(dir, 'a.py') }).behavior).toBe('ask');
-    expect(engine.check(tools.write_file, { path: path.join(dir, 'scratch', '..', 'a.py') }).behavior).toBe('ask');
+    expect(
+      engine.check(tools.write_file, { path: path.join(dir, 'scratch', '..', 'a.py') }).behavior
+    ).toBe('ask');
   });
 
   it('suggests and matches site-scoped rules for web_fetch', () => {
     const engine = new PermissionEngine();
-    const decision = engine.check(tools.web_fetch, { url: 'https://docs.python.org/3/library/os.html' });
-    expect(decision).toMatchObject({ behavior: 'ask', suggestedRule: 'web_fetch(https://docs.python.org/**)' });
+    const decision = engine.check(tools.web_fetch, {
+      url: 'https://docs.python.org/3/library/os.html',
+    });
+    expect(decision).toMatchObject({
+      behavior: 'ask',
+      suggestedRule: 'web_fetch(https://docs.python.org/**)',
+    });
     engine.allowForSession('web_fetch(https://docs.python.org/**)');
-    expect(engine.check(tools.web_fetch, { url: 'https://docs.python.org/3/tutorial/' }).behavior).toBe('allow');
-    expect(engine.check(tools.web_fetch, { url: 'https://evil.example.com/' }).behavior).toBe('ask');
+    expect(
+      engine.check(tools.web_fetch, { url: 'https://docs.python.org/3/tutorial/' }).behavior
+    ).toBe('allow');
+    expect(engine.check(tools.web_fetch, { url: 'https://evil.example.com/' }).behavior).toBe(
+      'ask'
+    );
   });
 
   it('migrates v1 tool names', () => {
     const v1Defaults = [
-      'file-read', 'file-write', 'file-edit', 'file-search', 'shell-exec', 'directory-list',
-      'current-directory', 'web-search', 'wikipedia-search', 'memory-list', 'memory-retrieve',
-      'memory-add', 'memory-delete', 'file-grep', 'grep-replace', 'search-file-content',
+      'file-read',
+      'file-write',
+      'file-edit',
+      'file-search',
+      'shell-exec',
+      'directory-list',
+      'current-directory',
+      'web-search',
+      'wikipedia-search',
+      'memory-list',
+      'memory-retrieve',
+      'memory-add',
+      'memory-delete',
+      'file-grep',
+      'grep-replace',
+      'search-file-content',
     ];
     expect(migrateToolNames(v1Defaults)).toEqual(DEFAULT_TOOLS);
-    expect(migrateToolNames(['file-read'])).toEqual(['read_file', 'repo_map', 'todo_write', 'task', 'skill', 'web_fetch']);
+    expect(migrateToolNames(['file-read'])).toEqual([
+      'read_file',
+      'repo_map',
+      'todo_write',
+      'task',
+      'skill',
+      'web_fetch',
+    ]);
     expect(migrateToolNames(['read_file', 'grep'])).toEqual(['read_file', 'grep']);
   });
 });
@@ -339,21 +424,26 @@ describe('environment and permissions', () => {
 describe('agent integration', () => {
   it('relays live shell output and todo updates as events', async () => {
     const provider = new MockProvider([
-      [
-        call('todo_write', { todos: [{ content: 'Say hi', status: 'in_progress' }] }),
-        done(),
-      ],
+      [call('todo_write', { todos: [{ content: 'Say hi', status: 'in_progress' }] }), done()],
       [call('shell', { command: 'node -e "console.log(\'hello from shell\')"' }), done()],
       [text('done'), done()],
     ]);
-    const { agent } = makeAgent(provider, [tools.todo_write, tools.shell], () => ({ decision: 'allow_once' }), {
-      cwd: () => dir,
-    });
+    const { agent } = makeAgent(
+      provider,
+      [tools.todo_write, tools.shell],
+      () => ({ decision: 'allow_once' }),
+      {
+        cwd: () => dir,
+      }
+    );
 
     const events = await collect(agent.run('go'));
 
     expect(events.some(e => e.type === 'todos')).toBe(true);
-    const output = events.filter(e => e.type === 'tool_output').map(e => (e as any).text).join('');
+    const output = events
+      .filter(e => e.type === 'tool_output')
+      .map(e => (e as any).text)
+      .join('');
     expect(output).toContain('hello from shell');
     const endIndex = events.findIndex(e => e.type === 'tool_end' && e.name === 'shell');
     const outIndex = events.findIndex(e => e.type === 'tool_output');
@@ -361,7 +451,10 @@ describe('agent integration', () => {
   }, 30000);
 
   it('rewinds the last turn', async () => {
-    const provider = new MockProvider([[text('a'), done()], [text('b'), done()]]);
+    const provider = new MockProvider([
+      [text('a'), done()],
+      [text('b'), done()],
+    ]);
     const { agent } = makeAgent(provider, []);
     await collect(agent.run('first'));
     await collect(agent.run('second'));

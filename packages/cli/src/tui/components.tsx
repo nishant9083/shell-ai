@@ -84,8 +84,8 @@ const LOGO = [
 ];
 
 const MODE_DESCRIPTION: Record<string, string> = {
-  default: 'asks before edits and commands',
-  acceptEdits: 'edits apply without asking; commands ask',
+  manual: 'asks before edits and commands',
+  auto: 'edits run; routine commands are approved by a reviewer',
   plan: 'read-only; proposes a plan first',
   bypass: 'nothing asks (use with care)',
 };
@@ -115,9 +115,9 @@ export function Banner({ model, mode, branch }: { model: string; mode: string; b
       ? theme.info
       : mode === 'bypass'
         ? theme.danger
-        : mode === 'acceptEdits'
-          ? theme.warning
-          : theme.text;
+        : mode === 'manual'
+          ? theme.text
+          : theme.accent;
   const rows: { label: string; value: React.ReactNode }[] = [
     { label: 'Model', value: <Text bold>{truncateEnd(model || '(none)', valueWidth)}</Text> },
     { label: 'Project', value: <Text>{project}</Text> },
@@ -317,6 +317,7 @@ function toolMeta(tool: ToolView): string {
   ) {
     parts.push(`exit ${display.exitCode}`);
   }
+  if (tool.autoApproved) parts.push('auto-approved');
   if (tool.name === 'read_file' && display?.lines) parts.push(`${display.lines} lines`);
   if ((tool.name === 'grep' && display?.matches) || (tool.name === 'glob' && display?.count)) {
     const n = display.matches ?? display.count;
@@ -596,7 +597,7 @@ function ErrorCard({ message, hint }: { message: string; hint?: string }) {
 export function TranscriptRow({
   item,
   model,
-  mode = 'default',
+  mode = 'auto',
   branch,
   verbose,
   showThinking,
@@ -885,10 +886,12 @@ export function ApprovalDialog(props: {
       width={width}
     >
       <Text bold color={c(theme, theme.warning)}>
+        {approval.agent ? `${approval.agent}: ` : ''}
         {verb === 'Run' || verb === 'Start'
           ? 'Run this command?'
           : `${verb} ${approval.toolName === 'web_fetch' ? '' : 'this file'}?`.replace('  ', ' ')}
       </Text>
+      {approval.note && <Text color={c(theme, theme.muted)}>{approval.note}</Text>}
       {command !== undefined ? (
         <Box flexDirection="column" marginY={1}>
           <Text color={c(theme, theme.text)}>{command}</Text>
@@ -1066,8 +1069,8 @@ export function CompletionList({ completion }: { completion: CompletionState }) 
 }
 
 const MODE_LABEL: Record<string, string> = {
-  default: 'default',
-  acceptEdits: 'accept edits',
+  manual: 'manual',
+  auto: 'auto mode',
   plan: 'plan mode',
   bypass: 'bypass permissions',
 };
@@ -1087,6 +1090,8 @@ export function StatusLine(props: {
   branch?: string;
   hint?: string;
   queued: number;
+  /** The background subagent at work, e.g. "general-1: edit_file src/a.ts". */
+  agent?: string;
 }) {
   const { theme, glyphs, bp, width } = useUi();
   const unicode = glyphs.gutter === '│';
@@ -1143,8 +1148,8 @@ export function StatusLine(props: {
       ? theme.info
       : props.mode === 'bypass'
         ? theme.danger
-        : props.mode === 'acceptEdits'
-          ? theme.warning
+        : props.mode === 'auto'
+          ? theme.accent
           : theme.muted;
   const separator = ` ${glyphs.bullet} `;
   const rightLength =
@@ -1157,17 +1162,19 @@ export function StatusLine(props: {
     const mode = MODE_LABEL[props.mode] ?? props.mode;
     const extra = props.queued
       ? `${props.queued} queued`
-      : bp === 'xs'
-        ? '/help'
-        : `shift+tab to change${separator}/help`;
+      : props.agent
+        ? props.agent
+        : bp === 'xs'
+          ? '/help'
+          : `shift+tab to change${separator}/help`;
     const extraMax = Math.max(0, leftMax - mode.length - separator.length);
     left = (
       <Text>
-        <Text color={c(theme, modeColor)} bold={props.mode !== 'default'}>
+        <Text color={c(theme, modeColor)} bold={props.mode !== 'manual'}>
           {truncateEnd(mode, leftMax)}
         </Text>
         {extraMax > 4 && (
-          <Text color={c(theme, props.queued ? theme.accent : theme.muted)}>
+          <Text color={c(theme, props.queued || props.agent ? theme.accent : theme.muted)}>
             {separator}
             {truncateEnd(extra, extraMax)}
           </Text>

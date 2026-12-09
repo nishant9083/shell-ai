@@ -13,17 +13,98 @@ describe('Agent loop', () => {
 
     const events = await collect(agent.run('hi'));
 
-    expect(events.filter(e => e.type === 'text_delta').map(e => (e as any).text)).toEqual(['Hel', 'lo']);
-    expect(events).toContainEqual({ type: 'assistant_message', text: 'Hello', thinking: undefined });
+    expect(events.filter(e => e.type === 'text_delta').map(e => (e as any).text)).toEqual([
+      'Hel',
+      'lo',
+    ]);
+    expect(events).toContainEqual({
+      type: 'assistant_message',
+      text: 'Hello',
+      thinking: undefined,
+    });
     expect(events.at(-1)).toEqual({ type: 'done', reason: 'complete' });
-    expect(provider.requests[0].messages[0]).toEqual({ role: 'system', content: 'You are a test agent.' });
+    expect(provider.requests[0].messages[0]).toEqual({
+      role: 'system',
+      content: 'You are a test agent.',
+    });
+  });
+
+  it('announces each accepted turn once, with the turn id, before anything runs', async () => {
+    const provider = new MockProvider([
+      [text('one'), done()],
+      [text('two'), done()],
+    ]);
+    const started: string[] = [];
+    const { agent } = makeAgent(provider, [], undefined, {
+      onTurnStart: id => started.push(id),
+    });
+
+    const first = await collect(agent.run('a'));
+    await collect(agent.run('b'));
+
+    expect(started).toHaveLength(2);
+    expect(first[0]).toMatchObject({ type: 'turn_start', turnId: started[0] });
+  });
+
+  it('adds messages from other agents before model calls; undo does not treat them as turns', async () => {
+    const inbox = ['<agent_message from="general-1">\nfound it\n</agent_message>'];
+    const provider = new MockProvider([
+      [text('noted'), done()],
+      [text('ok'), done()],
+    ]);
+    const { agent } = makeAgent(provider, [], undefined, { takeMessages: () => inbox.splice(0) });
+
+    const events = await collect(agent.run('find the bug'));
+
+    expect(provider.requests[0].messages.slice(1).map(m => m.content)).toEqual([
+      'find the bug',
+      '<agent_message from="general-1">\nfound it\n</agent_message>',
+    ]);
+    expect(events).toContainEqual({ type: 'agent_message', text: inbox[0] ?? expect.any(String) });
+    expect(agent.rewindLastTurn()).toBe('find the bug');
+    expect(agent.getHistory()).toEqual([]);
+  });
+
+  it('auto mode: the reviewer runs routine calls and passes risky ones to the user', async () => {
+    const ran: string[] = [];
+    const shell = makeTool('shell', 'exec', input => ran.push(input.command));
+    const provider = new MockProvider([
+      [call('shell', { command: 'npm test' }), call('shell', { command: 'git push' }), done()],
+      [text('done'), done()],
+    ]);
+    const reviewed: string[] = [];
+    const { agent, approvals } = makeAgent(provider, [shell], () => ({ decision: 'deny' }), {
+      reviewToolCall: async request => {
+        reviewed.push(`${request.task}: ${request.input.command}`);
+        return request.input.command === 'npm test'
+          ? { allow: true, reason: 'runs tests' }
+          : { allow: false, reason: 'pushes to a remote' };
+      },
+    });
+
+    const events = await collect(agent.run('fix the tests'));
+
+    expect(reviewed).toEqual(['fix the tests: npm test', 'fix the tests: git push']);
+    expect(ran).toEqual(['npm test']);
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]).toMatchObject({
+      input: { command: 'git push' },
+      note: 'Auto mode passed this to you: pushes to a remote',
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'tool_reviewed', allowed: true, reason: 'runs tests' })
+    );
   });
 
   it('asks for approval on every parallel exec call and honours each answer', async () => {
     const executed = vi.fn();
     const shell = makeTool('shell-exec', 'exec', input => executed(input.command));
     const provider = new MockProvider([
-      [call('shell-exec', { command: 'rm -rf build' }), call('shell-exec', { command: 'npm test' }), done()],
+      [
+        call('shell-exec', { command: 'rm -rf build' }),
+        call('shell-exec', { command: 'npm test' }),
+        done(),
+      ],
       [text('done'), done()],
     ]);
     const { agent, approvals } = makeAgent(provider, [shell], req =>
@@ -87,7 +168,10 @@ describe('Agent loop', () => {
     await collect(agent.run('what did it say?'));
     const second = provider.requests[2].messages;
     expect(second.filter(m => m.role === 'tool')).toHaveLength(1);
-    expect(second.filter(m => m.role === 'user').map(m => m.content)).toEqual(['read a', 'what did it say?']);
+    expect(second.filter(m => m.role === 'user').map(m => m.content)).toEqual([
+      'read a',
+      'what did it say?',
+    ]);
 
     agent.clearHistory();
     await collect(agent.run('new topic'));
@@ -99,7 +183,12 @@ describe('Agent loop', () => {
     const read = makeTool('file-read', 'read', () => 'secret: pineapple');
     const provider = new MockProvider(
       [
-        [text('Let me look.\n<tool_call>{"name": "file-read", "arguments": {"path": "notes.md"}}</tool_call>'), done()],
+        [
+          text(
+            'Let me look.\n<tool_call>{"name": "file-read", "arguments": {"path": "notes.md"}}</tool_call>'
+          ),
+          done(),
+        ],
         [text('The secret is pineapple.'), done()],
       ],
       { tools: false, vision: false, thinking: false }
@@ -111,7 +200,9 @@ describe('Agent loop', () => {
     expect(provider.requests[0].tools).toBeUndefined();
     expect(provider.requests[0].messages[0].content).toContain('<tool_call>');
     expect(events.some(e => e.type === 'tool_end' && e.result.ok)).toBe(true);
-    expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'Let me look.' }));
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'assistant_message', text: 'Let me look.' })
+    );
   });
 
   it('repairs misspelled tool names and string-typed arguments', async () => {
@@ -162,13 +253,18 @@ describe('Agent loop', () => {
   });
 
   it('retries transient provider errors before any output', async () => {
-    const provider = new MockProvider([new ProviderUnavailableError('mock://'), [text('back'), done()]]);
+    const provider = new MockProvider([
+      new ProviderUnavailableError('mock://'),
+      [text('back'), done()],
+    ]);
     const { agent } = makeAgent(provider, []);
 
     const events = await collect(agent.run('hi'));
 
     expect(events.some(e => e.type === 'status')).toBe(true);
-    expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'back' }));
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'assistant_message', text: 'back' })
+    );
   });
 
   it('reports non-retryable errors and ends the turn', async () => {
@@ -217,7 +313,10 @@ describe('Agent loop', () => {
 
   it('denies writes in plan mode without asking', async () => {
     const write = makeTool('file-write', 'write');
-    const provider = new MockProvider([[call('file-write', { path: 'x' }), done()], [text('planned'), done()]]);
+    const provider = new MockProvider([
+      [call('file-write', { path: 'x' }), done()],
+      [text('planned'), done()],
+    ]);
     const { agent, approvals } = makeAgent(provider, [write], undefined, {
       permissions: new PermissionEngine({ mode: 'plan' }),
     });
@@ -235,7 +334,10 @@ describe('Agent loop', () => {
     const events = await collect(agent.run('hi'));
 
     expect(provider.requests[0].options?.contextWindow).toBe(8192);
-    expect(events.find(e => e.type === 'usage')).toMatchObject({ contextUsed: 520, contextWindow: 8192 });
+    expect(events.find(e => e.type === 'usage')).toMatchObject({
+      contextUsed: 520,
+      contextWindow: 8192,
+    });
   });
 
   it('asks again without thinking when a reasoning model gives no answer after tools', async () => {
@@ -266,6 +368,10 @@ describe('Agent loop', () => {
 
     const events = await collect(agent.run('q'));
 
-    expect(events).toContainEqual({ type: 'assistant_message', text: 'The answer.', thinking: 'pondering' });
+    expect(events).toContainEqual({
+      type: 'assistant_message',
+      text: 'The answer.',
+      thinking: 'pondering',
+    });
   });
 });

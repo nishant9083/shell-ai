@@ -128,7 +128,7 @@ export function createFileTools(services: FileToolServices, scratchDir?: string)
       const buf = fs.readFileSync(abs);
       if (isBinaryBuffer(buf))
         return fail(`${abs} is a binary file (${stat.size} bytes) and cannot be shown as text.`);
-      files.record(abs);
+      files.forAgent(ctx.agentId).record(abs);
       const lines = buf.toString('utf8').split(/\r?\n/);
       const start = (offset ?? 1) - 1;
       const count = limit ?? DEFAULT_READ_LINES;
@@ -167,7 +167,8 @@ export function createFileTools(services: FileToolServices, scratchDir?: string)
     }),
     async run({ path: p, content }, ctx) {
       const abs = resolvePath(p, ctx.cwd);
-      const problem = files.checkWritable(abs);
+      const tracker = files.forAgent(ctx.agentId);
+      const problem = tracker.checkWritable(abs);
       if (problem) return fail(problem);
       const existed = fs.existsSync(abs);
       const before = existed ? fs.readFileSync(abs, 'utf8') : '';
@@ -175,7 +176,7 @@ export function createFileTools(services: FileToolServices, scratchDir?: string)
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       const text = existed ? applyEol(content, detectEol(before)) : content;
       fs.writeFileSync(abs, text, 'utf8');
-      files.record(abs);
+      tracker.record(abs);
       const where = displayPath(abs, ctx.cwd);
       const helperNote =
         !existed && scratchDir && looksLikeHelperFile(abs, ctx.cwd, scratchDir)
@@ -207,14 +208,15 @@ export function createFileTools(services: FileToolServices, scratchDir?: string)
     const abs = resolvePath(p, ctx.cwd);
     if (!fs.existsSync(abs))
       return fail(`File not found: ${abs}. Use write_file to create a new file.`);
-    const problem = files.checkWritable(abs);
+    const tracker = files.forAgent(ctx.agentId);
+    const problem = tracker.checkWritable(abs);
     if (problem) return fail(problem);
     const before = fs.readFileSync(abs, 'utf8');
     const result = applyEdits(before, edits, abs);
     if ('error' in result) return fail(result.error);
     if (ctx.turnId) checkpoints.snapshot(ctx.turnId, abs);
     fs.writeFileSync(abs, result.text, 'utf8');
-    files.record(abs);
+    tracker.record(abs);
     return ok(
       `Edited ${displayPath(abs, ctx.cwd)} (${edits.length} change${edits.length === 1 ? '' : 's'}, ${lineDiffSummary(before, result.text)}).`,
       { path: abs, before, after: result.text }

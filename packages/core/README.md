@@ -27,7 +27,7 @@ const agent = new Agent({
   provider: new OllamaProvider({ baseUrl: 'http://localhost:11434' }),
   model: 'qwen3.5:9b',
   tools,
-  permissions: new PermissionEngine({ mode: 'default' }),
+  permissions: new PermissionEngine({ mode: 'manual' }),
   systemPrompt: 'You are a careful coding assistant.',
   contextWindow: 16384,
   maxTokens: 4096,

@@ -39,7 +39,14 @@ import {
 } from './commands.js';
 import { EditorState, EMPTY_EDITOR, History, applyKey } from './editor.js';
 import { Key } from './keys.js';
-import { Action, AppState, ApprovalView, initialState, reducer } from './store.js';
+import {
+  Action,
+  AppState,
+  ApprovalView,
+  agentMessageNotice,
+  initialState,
+  reducer,
+} from './store.js';
 
 export interface Completion {
   /** Text inserted in place of the token being completed. */
@@ -94,7 +101,8 @@ export interface ViewState extends AppState {
 const STREAM_FLUSH_MS = 33;
 const MAX_ATTACH_CHARS = 40_000;
 const MAX_FILE_INDEX = 5000;
-const MODE_CYCLE: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
+/** Shift+Tab cycles these; bypass is only chosen on purpose (/mode or --mode). */
+const MODE_CYCLE: PermissionMode[] = ['auto', 'manual', 'plan'];
 
 /** Subsequence match score (higher is better), or -1 for no match. */
 export function fuzzyScore(query: string, text: string): number {
@@ -166,6 +174,10 @@ export class TuiController {
   private historyFile: string;
   private ctx: CommandContext;
   private pendingApproval: ((response: ApprovalResponse) => void) | null = null;
+  private approvalQueue: {
+    request: ApprovalRequest;
+    resolve: (response: ApprovalResponse) => void;
+  }[] = [];
   private turnAbort: AbortController | null = null;
   private streamBuffer = { text: '', thinking: '' };
   private flushTimer: NodeJS.Timeout | null = null;
@@ -211,6 +223,17 @@ export class TuiController {
       this.set(patch);
       if (patch.themeName) this.redraw();
       this.notice(`Reloaded settings from the config file (${changed.join(', ')}).`, 'info');
+    });
+
+    // Subagents: show the running one, and hand background replies to an idle main agent.
+    adapter.getSubagents?.().onChange(() => {
+      const running = adapter.getSubagents().running();
+      const agentStatus = running?.background
+        ? `${running.id}: ${running.activity ?? running.description}`
+        : undefined;
+      if (agentStatus !== this.state.agentStatus)
+        this.dispatch({ type: 'agent-status', agentStatus });
+      this.wakeForSubagents();
     });
 
     // A resumed session shows its earlier conversation.
@@ -499,12 +522,13 @@ export class TuiController {
         return this.openPicker({
           title: 'Permission mode',
           items: [
-            { value: 'default', label: 'default', description: 'Ask before edits and commands' },
             {
-              value: 'acceptEdits',
-              label: 'acceptEdits',
-              description: 'Apply file edits without asking; ask for commands',
+              value: 'auto',
+              label: 'auto',
+              description:
+                'Edits run; a reviewer model approves routine commands and asks about risky ones',
             },
+            { value: 'manual', label: 'manual', description: 'Ask before edits and commands' },
             { value: 'plan', label: 'plan', description: 'Read-only investigation, then a plan' },
             {
               value: 'bypass',
@@ -892,9 +916,21 @@ export class TuiController {
 
   private drainQueue(): void {
     const [next, ...rest] = this.state.queued;
-    if (next === undefined) return;
+    if (next === undefined) return this.wakeForSubagents();
     this.dispatch({ type: 'queue', queued: rest });
     void this.process(next);
+  }
+
+  /**
+   * A background subagent replied while the main agent is idle: start a turn that hands
+   * the reply to it. The user's queued messages go first.
+   */
+  private wakeForSubagents(): void {
+    if (this.state.busy || this.state.queued.length || this.pendingApproval) return;
+    const input = this.options.adapter.takeNotificationTurn?.();
+    if (!input) return;
+    this.notice(agentMessageNotice(input) ?? 'A background subagent replied.', 'info');
+    void this.runAgent(input).then(() => this.drainQueue());
   }
 
   private flushStream = (): void => {
@@ -998,6 +1034,8 @@ export class TuiController {
   }
 
   interrupt(): void {
+    // Esc answers "no" to every waiting request, not just the one on screen.
+    for (const waiting of this.approvalQueue.splice(0)) waiting.resolve({ decision: 'deny' });
     if (this.pendingApproval) this.answerApproval({ decision: 'deny' });
     this.options.adapter.cancel();
     this.turnAbort?.abort();
@@ -1012,6 +1050,8 @@ export class TuiController {
       input: request.input,
       description: request.description,
       suggestedRule: request.suggestedRule,
+      note: request.note,
+      agent: request.agent,
     };
     const input = request.input as Record<string, any>;
     if (
@@ -1037,13 +1077,24 @@ export class TuiController {
     return view;
   }
 
+  /**
+   * The main agent and a subagent can ask at the same time: requests wait in line and the
+   * dialog shows one at a time.
+   */
   private requestApproval(request: ApprovalRequest): Promise<ApprovalResponse> {
-    this.flushStream();
     return new Promise(resolve => {
-      this.pendingApproval = resolve;
-      this.set({ approvalChoice: 0, approvalFeedback: undefined });
-      this.dispatch({ type: 'approval', approval: this.buildApprovalView(request) });
+      this.approvalQueue.push({ request, resolve });
+      if (!this.pendingApproval) this.showNextApproval();
     });
+  }
+
+  private showNextApproval(): void {
+    const next = this.approvalQueue.shift();
+    if (!next) return;
+    this.flushStream();
+    this.pendingApproval = next.resolve;
+    this.set({ approvalChoice: 0, approvalFeedback: undefined });
+    this.dispatch({ type: 'approval', approval: this.buildApprovalView(next.request) });
   }
 
   answerApproval(response: ApprovalResponse): void {
@@ -1052,6 +1103,7 @@ export class TuiController {
     this.set({ approvalFeedback: undefined, approvalChoice: 0 });
     this.dispatch({ type: 'approval', approval: undefined });
     resolve?.(response);
+    this.showNextApproval();
   }
 
   /** Options shown in the approval dialog. */

@@ -51,8 +51,8 @@ Every tool call is checked by Shell AI before it runs. The model has no way to a
 5. **Allow rules,** plus anything you allowed "for this session", let matching calls through.
 6. **Writes inside the scratch folder** are allowed.
 7. **Read-only tools** are allowed.
-8. **In `acceptEdits` mode,** file edits are allowed.
-9. **Everything else asks you.**
+8. **In `auto` mode,** edits inside the project are allowed, and every other call that would ask goes to a reviewer model first. The reviewer lets routine work through and passes risky calls on to you (see [Permission modes](usage.md#permission-modes)).
+9. **Everything else asks you.** When the main agent and a subagent both need an answer, the requests wait in line and the dialog names the subagent that asks.
 
 ### Rules
 
@@ -88,7 +88,7 @@ Add rules in any of these ways:
   ```json
   {
     "permissions": {
-      "mode": "default",
+      "mode": "auto",
       "allow": ["shell(npm test*)", "shell(npm run lint*)"],
       "deny": ["shell(git push*)"]
     }

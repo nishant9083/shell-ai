@@ -14,6 +14,8 @@ export interface ToolContext {
   cwd: string;
   /** Id of the current turn (used to group checkpoints). */
   turnId?: string;
+  /** The subagent making the call; absent for the main agent. */
+  agentId?: string;
   /** Report progress while running, e.g. live shell output or todo updates. */
   emit?: (update: ToolUpdate) => void;
 }

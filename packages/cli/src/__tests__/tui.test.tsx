@@ -36,8 +36,10 @@ describe('parseKeys', () => {
   });
 
   it('recognizes Home/End in all common encodings (issue #3)', () => {
-    for (const seq of ['\x1b[H', '\x1bOH', '\x1b[1~', '\x1b[7~']) expect(parseKeys(seq)[0].name).toBe('home');
-    for (const seq of ['\x1b[F', '\x1bOF', '\x1b[4~', '\x1b[8~']) expect(parseKeys(seq)[0].name).toBe('end');
+    for (const seq of ['\x1b[H', '\x1bOH', '\x1b[1~', '\x1b[7~'])
+      expect(parseKeys(seq)[0].name).toBe('home');
+    for (const seq of ['\x1b[F', '\x1bOF', '\x1b[4~', '\x1b[8~'])
+      expect(parseKeys(seq)[0].name).toBe('end');
   });
 
   it('parses control keys, word moves, paste and mixed chunks', () => {
@@ -45,13 +47,17 @@ describe('parseKeys', () => {
     expect(parseKeys('\x1b[1;5D')[0].name).toBe('word-left');
     expect(parseKeys('\x1bb')[0].name).toBe('word-left');
     expect(parseKeys('\x1b[Z')[0].name).toBe('shift-tab');
-    expect(parseKeys('\x1b[200~line1\r\nline2\x1b[201~')).toEqual([{ name: 'paste', text: 'line1\nline2' }]);
+    expect(parseKeys('\x1b[200~line1\r\nline2\x1b[201~')).toEqual([
+      { name: 'paste', text: 'line1\nline2' },
+    ]);
     expect(parseKeys('ab\x1b[Dc').map(k => k.name)).toEqual(['char', 'char', 'left', 'char']);
     expect(parseKeys('hi\r').map(k => k.name)).toEqual(['char', 'char', 'return']);
   });
 
   it('treats unbracketed multi-line text as a paste instead of submitting', () => {
-    expect(parseKeys('first line\rsecond line')).toEqual([{ name: 'paste', text: 'first line\nsecond line' }]);
+    expect(parseKeys('first line\rsecond line')).toEqual([
+      { name: 'paste', text: 'first line\nsecond line' },
+    ]);
   });
 
   it('ignores unknown escape sequences', () => {
@@ -131,17 +137,26 @@ describe('diff and formatting', () => {
   });
 
   it('summarizes tools for display', () => {
-    expect(summarizeTool('shell', { command: 'npm   test' })).toEqual({ verb: 'Run', target: 'npm test' });
+    expect(summarizeTool('shell', { command: 'npm   test' })).toEqual({
+      verb: 'Run',
+      target: 'npm test',
+    });
     expect(summarizeTool('read_file', { path: path.join(process.cwd(), 'src/a.ts') }).target).toBe(
       path.join('src', 'a.ts')
     );
-    expect(summarizeTool('mcp-github-create_issue', { title: 'Bug' }).verb).toBe('MCP github-create_issue');
+    expect(summarizeTool('mcp-github-create_issue', { title: 'Bug' }).verb).toBe(
+      'MCP github-create_issue'
+    );
     expect(summarizeTool('mcp__github__create_issue', { title: 'Bug' })).toEqual({
       verb: 'github › create_issue',
       target: 'Bug',
     });
-    expect(summarizeTool('read_file', { path: 'a.ts', offset: 10, limit: 20 }).target).toBe('a.ts (lines 10–29)');
-    expect(summarizeTool('glob', { pattern: '**/*.ts', path: 'src' }).target).toBe(`**/*.ts in src`);
+    expect(summarizeTool('read_file', { path: 'a.ts', offset: 10, limit: 20 }).target).toBe(
+      'a.ts (lines 10–29)'
+    );
+    expect(summarizeTool('glob', { pattern: '**/*.ts', path: 'src' }).target).toBe(
+      `**/*.ts in src`
+    );
     expect(summarizeTool('grep', { pattern: 'TODO', glob: '*.ts' }).target).toBe('/TODO/ (*.ts)');
     expect(summarizeTool('task', { description: 'find auth code', agent: 'explore' })).toEqual({
       verb: 'Delegate',
@@ -151,11 +166,14 @@ describe('diff and formatting', () => {
 
   it('never colors primary text, so no theme can hide it', async () => {
     const { resolveTheme } = await import('../tui/theme.js');
-    for (const name of ['dark', 'light', 'high-contrast']) expect(resolveTheme(name, {}).text).toBe('');
+    for (const name of ['dark', 'light', 'high-contrast'])
+      expect(resolveTheme(name, {}).text).toBe('');
   });
 
   it('truncates paths in the middle and hides streamed tool-call markup', () => {
-    expect(truncateMiddle('src/components/deeply/nested/file.tsx', 20)).toMatch(/^src.*….*file\.tsx$/);
+    expect(truncateMiddle('src/components/deeply/nested/file.tsx', 20)).toMatch(
+      /^src.*….*file\.tsx$/
+    );
     expect(visibleStreamText('<think>hmm</think>Answer <tool_call>{"name":')).toBe('Answer ');
   });
 
@@ -177,7 +195,7 @@ describe('diff and formatting', () => {
 });
 
 describe('store reducer', () => {
-  const base = () => initialState({ model: 'm', mode: 'default', sessionId: 's' });
+  const base = () => initialState({ model: 'm', mode: 'auto', sessionId: 's' });
 
   it('moves finished tools and messages into the transcript', () => {
     let s = reducer(base(), { type: 'turn-start' });
@@ -185,12 +203,30 @@ describe('store reducer', () => {
     expect(s.streaming).toBe('Hel');
     s = reducer(s, { type: 'agent', event: { type: 'assistant_message', text: 'Hello' } });
     expect(s.streaming).toBe('');
-    s = reducer(s, { type: 'agent', event: { type: 'tool_start', id: 't1', name: 'shell', kind: 'exec', input: { command: 'ls' } } });
-    s = reducer(s, { type: 'agent', event: { type: 'tool_output', id: 't1', name: 'shell', text: 'a.txt\n' } });
+    s = reducer(s, {
+      type: 'agent',
+      event: {
+        type: 'tool_start',
+        id: 't1',
+        name: 'shell',
+        kind: 'exec',
+        input: { command: 'ls' },
+      },
+    });
+    s = reducer(s, {
+      type: 'agent',
+      event: { type: 'tool_output', id: 't1', name: 'shell', text: 'a.txt\n' },
+    });
     expect(s.running[0].output).toBe('a.txt\n');
     s = reducer(s, {
       type: 'agent',
-      event: { type: 'tool_end', id: 't1', name: 'shell', durationMs: 5, result: { ok: true, content: 'Exit code: 0\na.txt' } },
+      event: {
+        type: 'tool_end',
+        id: 't1',
+        name: 'shell',
+        durationMs: 5,
+        result: { ok: true, content: 'Exit code: 0\na.txt' },
+      },
     });
     expect(s.running).toHaveLength(0);
     s = reducer(s, { type: 'agent', event: { type: 'done', reason: 'complete' } });
@@ -200,7 +236,10 @@ describe('store reducer', () => {
 
   it('marks interrupted tools and notes the interruption', () => {
     let s = reducer(base(), { type: 'turn-start' });
-    s = reducer(s, { type: 'agent', event: { type: 'tool_start', id: 't1', name: 'shell', kind: 'exec', input: {} } });
+    s = reducer(s, {
+      type: 'agent',
+      event: { type: 'tool_start', id: 't1', name: 'shell', kind: 'exec', input: {} },
+    });
     s = reducer(s, { type: 'agent', event: { type: 'done', reason: 'cancelled' } });
     const tool = s.items.find(i => i.kind === 'tool');
     expect(tool && tool.kind === 'tool' && tool.tool.reason).toBe('cancelled');
@@ -211,7 +250,7 @@ describe('store reducer', () => {
 // ── controller with a scripted adapter ───────────────────────────────────
 
 function fakeAdapter(script: (adapter: any, prompt: string) => AsyncGenerator<any>) {
-  let mode = 'default';
+  let mode = 'auto';
   const adapter: any = {
     approvalHandler: null as any,
     getAgent: () => ({
@@ -223,6 +262,7 @@ function fakeAdapter(script: (adapter: any, prompt: string) => AsyncGenerator<an
     }),
     getMode: () => mode,
     setMode: (m: string) => (mode = m),
+    getModeBeforePlan: () => 'auto',
     getResumedMessageCount: () => 0,
     getModelDetails: async (name: string) => ({
       name,
@@ -258,7 +298,10 @@ describe('TuiController', () => {
     await fs.remove(dir);
   });
 
-  const make = (script: (adapter: any, prompt: string) => AsyncGenerator<any>, onExit = vi.fn()) => {
+  const make = (
+    script: (adapter: any, prompt: string) => AsyncGenerator<any>,
+    onExit = vi.fn()
+  ) => {
     const adapter = fakeAdapter(script);
     const controller = new TuiController({
       adapter,
@@ -366,11 +409,11 @@ describe('TuiController', () => {
     keys(controller, '\t');
     expect(controller.getState().editor.value).toBe('/help');
     keys(controller, '\x1b[Z');
-    expect(controller.getState().mode).toBe('acceptEdits');
+    expect(controller.getState().mode).toBe('manual');
     keys(controller, '\x1b[Z');
     expect(controller.getState().mode).toBe('plan');
     keys(controller, '\x1b[Z');
-    expect(controller.getState().mode).toBe('default');
+    expect(controller.getState().mode).toBe('auto');
   });
 
   it('Esc interrupts a running turn', async () => {
@@ -392,7 +435,14 @@ const theme = resolveTheme('mono', {});
 const glyphs = resolveGlyphs(true);
 
 function at(width: number, node: React.ReactNode) {
-  const ui = makeUi({ theme, glyphs, width, cwd: process.cwd(), version: '2.0.0', reducedMotion: true });
+  const ui = makeUi({
+    theme,
+    glyphs,
+    width,
+    cwd: process.cwd(),
+    version: '2.0.0',
+    reducedMotion: true,
+  });
   return render(<UiContext.Provider value={ui}>{node}</UiContext.Provider>).lastFrame() ?? '';
 }
 
@@ -402,7 +452,13 @@ describe('components', () => {
   it.each(widths)('status line adapts at %i columns', width => {
     const frame = at(
       width,
-      <StatusLine model="qwen3.5:9b" mode="default" usage={{ contextUsed: 6000, contextWindow: 16384, tokensPerSecond: 32 }} branch="main" queued={0} />
+      <StatusLine
+        model="qwen3.5:9b"
+        mode="auto"
+        usage={{ contextUsed: 6000, contextWindow: 16384, tokensPerSecond: 32 }}
+        branch="main"
+        queued={0}
+      />
     );
     expect(frame).toContain('qwen3.5:9b');
     expect(frame).toMatch(/ctx (━+─+ )?37%/);
@@ -433,7 +489,9 @@ describe('components', () => {
   });
 
   it('status line shows the context size before the first reply', () => {
-    expect(at(80, <StatusLine model="m" mode="plan" contextWindow={16384} queued={0} />)).toMatch(/plan mode[\s\S]*16k ctx/);
+    expect(at(80, <StatusLine model="m" mode="plan" contextWindow={16384} queued={0} />)).toMatch(
+      /plan mode[\s\S]*16k ctx/
+    );
   });
 
   it('uses Unicode on modern Windows and ASCII when asked', () => {
@@ -450,7 +508,9 @@ describe('components', () => {
         tool={{
           id: '1',
           name: 'shell',
-          input: { command: 'npm run test -- --reporter verbose --coverage --watch=false packages/core' },
+          input: {
+            command: 'npm run test -- --reporter verbose --coverage --watch=false packages/core',
+          },
           status: 'ok',
           output: '',
           result: 'Exit code: 0\nTests: 136 passed',
@@ -518,7 +578,15 @@ describe('components', () => {
       80,
       <ToolCard
         verbose={false}
-        tool={{ id: '3', name: 'shell', input: { command: 'rm -rf /' }, status: 'denied', output: '', reason: 'Blocked: destructive', startedAt: 0 }}
+        tool={{
+          id: '3',
+          name: 'shell',
+          input: { command: 'rm -rf /' },
+          status: 'denied',
+          output: '',
+          reason: 'Blocked: destructive',
+          startedAt: 0,
+        }}
       />
     );
     expect(frame).toContain('Blocked: destructive');
@@ -528,7 +596,13 @@ describe('components', () => {
     const frame = at(
       80,
       <ApprovalDialog
-        approval={{ toolCallId: 'c', toolName: 'shell', input: { command: 'npm test', description: 'Run tests' }, description: '', suggestedRule: 'shell(npm test*)' }}
+        approval={{
+          toolCallId: 'c',
+          toolName: 'shell',
+          input: { command: 'npm test', description: 'Run tests' },
+          description: '',
+          suggestedRule: 'shell(npm test*)',
+        }}
         options={[
           { label: 'Yes', key: 'y' },
           { label: "Yes, and don't ask again this session for shell(npm test*)", key: 'a' },
@@ -544,8 +618,12 @@ describe('components', () => {
   });
 
   it('prompt box shows the cursor position and a placeholder when empty', () => {
-    expect(at(60, <PromptBox editor={EMPTY_EDITOR} busy={false} mode="default" />)).toContain('Ask anything');
-    expect(at(60, <PromptBox editor={{ value: 'fix bug', cursor: 3 }} busy={false} mode="default" />)).toContain('fix bug');
+    expect(at(60, <PromptBox editor={EMPTY_EDITOR} busy={false} mode="auto" />)).toContain(
+      'Ask anything'
+    );
+    expect(
+      at(60, <PromptBox editor={{ value: 'fix bug', cursor: 3 }} busy={false} mode="auto" />)
+    ).toContain('fix bug');
   });
 });
 
@@ -554,7 +632,13 @@ describe('live region height budget', () => {
     for (const maxHeight of [0, 1, 2, 3, 5, 8, 13, 20, 40]) {
       for (const tools of [[], [5], [5, 5, 5], Array(12).fill(15)]) {
         for (const textLines of [0, 3, 200]) {
-          const p = planLiveRegion({ maxHeight, rows: 30, tools, textLines, thinkingLines: textLines ? 0 : 6 });
+          const p = planLiveRegion({
+            maxHeight,
+            rows: 30,
+            tools,
+            textLines,
+            thinkingLines: textLines ? 0 : 6,
+          });
           const used =
             (p.spinner ? 1 : 0) +
             (p.spinnerMargin ? 1 : 0) +
@@ -569,13 +653,27 @@ describe('live region height budget', () => {
   });
 
   it('gives streamed text room next to a running tool', () => {
-    const p = planLiveRegion({ maxHeight: 20, rows: 40, tools: [5], textLines: 50, thinkingLines: 0 });
+    const p = planLiveRegion({
+      maxHeight: 20,
+      rows: 40,
+      tools: [5],
+      textLines: 50,
+      thinkingLines: 0,
+    });
     expect(p.toolLines).toEqual([5]);
     expect(p.textLines).toBeGreaterThanOrEqual(8);
   });
 
   it.each([12, 24, 40])('renders within the budget on a %i-row terminal', rows => {
-    const ui = makeUi({ theme, glyphs, width: 60, rows, cwd: process.cwd(), version: '2', reducedMotion: true });
+    const ui = makeUi({
+      theme,
+      glyphs,
+      width: 60,
+      rows,
+      cwd: process.cwd(),
+      version: '2',
+      reducedMotion: true,
+    });
     const running = Array.from({ length: 6 }, (_, i) => ({
       id: String(i),
       name: 'shell',
@@ -584,12 +682,24 @@ describe('live region height budget', () => {
       output: Array.from({ length: 30 }, (_, j) => `log ${j} ${'x'.repeat(90)}`).join('\n'),
       startedAt: 0,
     }));
-    const streaming = Array.from({ length: 80 }, (_, i) => `Paragraph line ${i} ${'word '.repeat(30)}`).join('\n\n');
+    const streaming = Array.from(
+      { length: 80 },
+      (_, i) => `Paragraph line ${i} ${'word '.repeat(30)}`
+    ).join('\n\n');
     const maxHeight = rows - 8;
     const frame =
       render(
         <UiContext.Provider value={ui}>
-          <LiveRegion busy streaming={streaming} thinking="" running={running} verbose showThinking={false} rows={rows} maxHeight={maxHeight} />
+          <LiveRegion
+            busy
+            streaming={streaming}
+            thinking=""
+            running={running}
+            verbose
+            showThinking={false}
+            rows={rows}
+            maxHeight={maxHeight}
+          />
         </UiContext.Provider>
       ).lastFrame() ?? '';
     // Ink's first frame starts with the margin of the first card; count every line.

@@ -3,6 +3,7 @@ import * as path from 'path';
 
 import fs from 'fs-extra';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
   addMCPServer,
@@ -27,10 +28,16 @@ import {
   projectHooksStatus,
   trustProjectHooks,
 } from '../extensions/hooks.js';
-import { createTaskTool, loadSubagents, toolsForSubagent } from '../extensions/subagents.js';
+import { loadSubagents, toolsForSubagent } from '../extensions/subagents.js';
+import {
+  SubagentManager,
+  SubagentManagerOptions,
+  createAgentTools,
+} from '../extensions/agent-manager.js';
 import { createSkillTool, loadSkills, skillsPromptSection } from '../extensions/skills.js';
 import { detectShells } from '../context/environment.js';
 import { PermissionEngine } from '../permissions/engine.js';
+import { AgentTool, defineTool, ok } from '../tools/tool.js';
 
 import { MockProvider, call, collect, done, makeAgent, makeTool, text } from './helpers.js';
 
@@ -512,47 +519,207 @@ describe('subagents', () => {
     ]);
   });
 
-  it('runs a child agent in its own context and returns its report', async () => {
+  const makeManager = (
+    provider: MockProvider,
+    tools: AgentTool[],
+    extra: Partial<SubagentManagerOptions> = {}
+  ) => {
+    const manager = new SubagentManager({
+      provider,
+      model: () => 'mock-model',
+      tools: () => tools,
+      permissions: new PermissionEngine({ mode: 'bypass' }),
+      requestApproval: async () => ({ decision: 'deny' }),
+      context: () => '# Environment\nWorking directory: /p',
+      toolGuide: list => `# Tool use\n- tools: ${list.map(t => t.name).join(', ')}`,
+      contextWindow: 8192,
+      maxTokens: 512,
+      subagents: () => loadSubagents(project),
+      ...extra,
+    });
+    const [task, message, stop] = createAgentTools(manager, () => loadSubagents(project));
+    return { manager, task, message, stop };
+  };
+
+  /** A tool that waits until `release` is called, to keep a subagent mid-run. */
+  const gate = () => {
+    let release!: () => void;
+    const opened = new Promise<void>(r => (release = r));
+    const tool = defineTool({
+      name: 'wait_tool',
+      kind: 'read',
+      description: 'waits',
+      schema: z.object({}),
+      async run() {
+        await opened;
+        return ok('waited');
+      },
+    });
+    return { tool, release };
+  };
+
+  it('runs a subagent in its own context and replies with its id and activity', async () => {
     const read = makeTool('read_file', 'read', () => 'export function login() {}');
     const write = makeTool('write_file', 'write');
-    // Child script: one tool call, then the report.
     const provider = new MockProvider([
       [call('read_file', { path: 'src/auth.ts' }), done()],
       [text('login() is defined in src/auth.ts:1'), done()],
     ]);
     const emit = vi.fn();
-    const task = createTaskTool({
-      provider,
-      model: () => 'mock-model',
-      tools: () => [read, write],
-      permissions: new PermissionEngine(),
-      requestApproval: async () => ({ decision: 'deny' }),
-      context: () => '# Environment\nWorking directory: /p',
-      contextWindow: 8192,
-      maxTokens: 512,
-      subagents: () => loadSubagents(project),
-    });
+    const { task, manager } = makeManager(provider, [read, write]);
 
     const result = await task.run(
       { description: 'find login', prompt: 'Where is login defined?' },
       { ...ctx(), emit }
     );
 
-    expect(result).toMatchObject({ ok: true, content: 'login() is defined in src/auth.ts:1' });
+    expect(result.ok).toBe(true);
+    expect(result.content).toBe(
+      'login() is defined in src/auth.ts:1\n\n---\nexplore-1 is idle. This run: 1 tool call; files changed: none. To reply or continue it, use message_agent with to: "explore-1".'
+    );
     const childRequest = provider.requests[0];
     expect(childRequest.messages[0].content).toContain('code exploration subagent');
     expect(childRequest.messages[0].content).toContain('Working directory: /p');
+    expect(childRequest.messages[0].content).toContain('# Tool use\n- tools: read_file');
     expect(childRequest.messages.filter(m => m.role === 'user').map(m => m.content)).toEqual([
       'Where is login defined?',
     ]);
     expect(childRequest.tools?.map(t => t.name)).toEqual(['read_file']);
     expect(emit).toHaveBeenCalledWith({ type: 'output', text: '  read_file src/auth.ts\n' });
+    expect(manager.get('explore-1')).toMatchObject({ status: 'idle', steps: 1 });
 
     const unknown = await task.run(
       { description: 'x', prompt: 'do something useful', agent: 'nope' },
       ctx()
     );
     expect(unknown.ok).toBe(false);
+  });
+
+  it('continues an idle subagent with its history, e.g. to answer its question', async () => {
+    const provider = new MockProvider([
+      [text('Should the cache be per user or global?'), done()],
+      [text('Done: added a per-user cache.'), done()],
+    ]);
+    const { task, message, manager } = makeManager(provider, [makeTool('read_file', 'read')]);
+
+    const asked = await task.run(
+      { description: 'add cache', prompt: 'Add a cache to the lookup', agent: 'general' },
+      ctx()
+    );
+    expect(asked.content).toContain('Should the cache be per user or global?');
+    const answered = await message.run({ to: 'general-1', message: 'Per user.' }, ctx());
+
+    expect(answered.content).toContain('Done: added a per-user cache.');
+    expect(provider.requests[1].messages.map(m => m.content)).toEqual(
+      expect.arrayContaining([
+        'Add a cache to the lookup',
+        'Should the cache be per user or global?',
+        'Per user.',
+      ])
+    );
+    expect(manager.get('general-1')?.status).toBe('idle');
+    expect((await message.run({ to: 'nobody', message: 'hi' }, ctx())).ok).toBe(false);
+  });
+
+  it('runs one subagent at a time and notifies the main agent when a background one replies', async () => {
+    const { tool, release } = gate();
+    const provider = new MockProvider([
+      [call('wait_tool', {}), done()],
+      [text('Background done.'), done()],
+    ]);
+    const changes = vi.fn();
+    const { task, manager } = makeManager(provider, [tool]);
+    manager.onChange(changes);
+
+    const started = await task.run(
+      { description: 'slow job', prompt: 'Do the slow job', agent: 'general', background: true },
+      ctx()
+    );
+    expect(started.content).toContain('Started general-1 in the background');
+    expect(manager.running()).toMatchObject({ id: 'general-1', background: true });
+
+    const second = await task.run({ description: 'other', prompt: 'Another job please' }, ctx());
+    expect(second.ok).toBe(false);
+    expect(second.content).toContain('general-1 (slow job) is still running');
+
+    release();
+    await manager.waitForBackground();
+    const [note] = manager.takeNotifications();
+    expect(note).toMatch(/^<agent_message from="general-1" status="idle">/);
+    expect(note).toContain('Background done.');
+    expect(note).toContain('use message_agent with to: "general-1"');
+    expect(manager.hasNotifications()).toBe(false);
+    expect(changes).toHaveBeenCalled();
+  });
+
+  it('delivers a message to a running subagent before its next step', async () => {
+    const { tool, release } = gate();
+    const provider = new MockProvider([
+      [call('wait_tool', {}), done()],
+      [text('Adjusted.'), done()],
+    ]);
+    const { task, message, manager } = makeManager(provider, [tool]);
+
+    await task.run(
+      { description: 'job', prompt: 'Do the job now', agent: 'general', background: true },
+      ctx()
+    );
+    const sent = await message.run({ to: 'general-1', message: 'Also update the docs.' }, ctx());
+    expect(sent.content).toContain('Delivered to general-1');
+    release();
+    await manager.waitForBackground();
+
+    // It arrives at the subagent's next model call, after its task and in the same run.
+    const contents = provider.requests.at(-1)!.messages.map(m => m.content);
+    const delivered = contents.indexOf(
+      '<agent_message from="main">\nAlso update the docs.\n</agent_message>'
+    );
+    expect(delivered).toBeGreaterThan(contents.indexOf('Do the job now'));
+    expect(manager.get('general-1')).toMatchObject({ status: 'idle', reply: 'Adjusted.' });
+  });
+
+  it('stops a running subagent; a stop by the user is reported to the main agent', async () => {
+    const { tool } = gate();
+    const provider = new MockProvider([[call('wait_tool', {}), done()]]);
+    const { task, stop, manager } = makeManager(provider, [tool]);
+
+    await task.run(
+      { description: 'job', prompt: 'Do the job now', agent: 'general', background: true },
+      ctx()
+    );
+    expect(manager.stop('general-1', 'user')).toBe(true);
+    await manager.waitForBackground();
+    expect(manager.get('general-1')?.status).toBe('stopped');
+    expect(manager.takeNotifications()[0]).toContain(
+      'general-1 (background: job) was stopped by the user.'
+    );
+    expect((await stop.run({ id: 'general-1' }, ctx())).ok).toBe(false);
+  });
+
+  it("checkpoints a subagent's edits under the main agent's current turn, with its own id", async () => {
+    const seen: { turnId?: string; agentId?: string }[] = [];
+    const edit = defineTool({
+      name: 'edit_file',
+      kind: 'write',
+      description: 'edit',
+      schema: z.object({ path: z.string() }),
+      async run(_input, toolCtx) {
+        seen.push({ turnId: toolCtx.turnId, agentId: toolCtx.agentId });
+        return ok('Edited');
+      },
+    });
+    const provider = new MockProvider([
+      [call('edit_file', { path: 'src/a.ts' }), done()],
+      [text('Changed src/a.ts'), done()],
+    ]);
+    const { task } = makeManager(provider, [edit], { currentTurnId: () => 'main-turn' });
+
+    const result = await task.run(
+      { description: 'small fix', prompt: 'Fix the bug in src/a.ts', agent: 'general' },
+      ctx()
+    );
+    expect(result.content).toContain('This run: 1 tool call; files changed: src/a.ts.');
+    expect(seen).toEqual([{ turnId: 'main-turn', agentId: 'general-1' }]);
   });
 });
 

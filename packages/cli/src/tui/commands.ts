@@ -8,6 +8,7 @@ import {
   MCPManager,
   PERMISSION_MODES,
   PermissionMode,
+  normalizePermissionMode,
   ProviderMessage,
   appendProjectInstruction,
   loadCustomCommands,
@@ -109,7 +110,7 @@ export const COMMANDS: CommandSpec[] = [
   {
     name: 'mode',
     args: '[mode]',
-    description: 'Permission mode: default, acceptEdits, plan, bypass',
+    description: 'Permission mode: manual, auto, plan, bypass',
   },
   { name: 'plan', description: 'Toggle plan mode (read-only, then propose a plan)' },
   { name: 'undo', description: 'Revert the last turn’s file changes' },
@@ -134,7 +135,11 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'jobs', description: 'Background commands started by the agent' },
   { name: 'mcp', args: '[trust|reconnect]', description: 'MCP servers, tools and prompts' },
   { name: 'commands', description: 'Custom slash commands' },
-  { name: 'agents', description: 'Subagents available to the task tool' },
+  {
+    name: 'agents',
+    args: '[stop <id>]',
+    description: 'Subagents: definitions and this session’s instances',
+  },
   { name: 'skills', description: 'Skills the agent can load' },
   { name: 'hooks', args: '[trust|reload]', description: 'Hooks that run on agent events' },
   { name: 'doctor', description: 'Check the model server, model, shells and tools', slow: true },
@@ -451,6 +456,14 @@ async function doctor(ctx: CommandContext): Promise<string> {
   return `**Doctor**\n${lines.join('\n')}`;
 }
 
+/** The /usage line for subagents, or nothing when none ran. */
+function subagentUsage(adapter: AgentAdapter): string {
+  const manager = adapter.getSubagents?.();
+  if (!manager || manager.list().length === 0) return '';
+  const { promptTokens, completionTokens } = manager.usage();
+  return `\n- Subagents: ${manager.list().length} · ${promptTokens.toLocaleString()} in · ${completionTokens.toLocaleString()} out`;
+}
+
 function memoryCommand(ctx: CommandContext, args: string[]): CommandResult {
   const facts = ctx.adapter.getFacts();
   const [sub, ...rest] = args;
@@ -616,13 +629,13 @@ export async function runCommand(input: string, ctx: CommandContext): Promise<Co
     }
 
     case 'mode': {
-      const wanted = args[0] as PermissionMode | undefined;
-      if (!wanted) return { kind: 'picker', picker: 'mode' };
-      if (!PERMISSION_MODES.includes(wanted)) {
+      if (!args[0]) return { kind: 'picker', picker: 'mode' };
+      const wanted = normalizePermissionMode(args[0]);
+      if (!wanted) {
         return {
           kind: 'text',
           tone: 'error',
-          text: `Unknown mode "${wanted}". Options: ${PERMISSION_MODES.join(', ')}`,
+          text: `Unknown mode "${args[0]}". Options: ${PERMISSION_MODES.join(', ')}`,
         };
       }
       adapter.setMode(wanted);
@@ -630,7 +643,8 @@ export async function runCommand(input: string, ctx: CommandContext): Promise<Co
     }
 
     case 'plan': {
-      const next: PermissionMode = adapter.getMode() === 'plan' ? 'default' : 'plan';
+      const next: PermissionMode =
+        adapter.getMode() === 'plan' ? adapter.getModeBeforePlan() : 'plan';
       adapter.setMode(next);
       return {
         kind: 'mode',
@@ -651,7 +665,7 @@ export async function runCommand(input: string, ctx: CommandContext): Promise<Co
     }
 
     case 'undo':
-      return { kind: 'text', tone: 'info', text: adapter.undo() };
+      return { kind: 'text', tone: 'info', text: await adapter.undo() };
 
     case 'compact':
       try {
@@ -695,7 +709,7 @@ Older turns are summarized automatically near the limit; \`/compact\` does it no
 - Turns: ${s.turns} · model calls: ${s.modelCalls}
 - Tokens: ${s.promptTokens.toLocaleString()} in · ${s.completionTokens.toLocaleString()} out
 - Average speed: ${s.tpsSamples ? `${(s.tpsTotal / s.tpsSamples).toFixed(1)} tok/s` : 'n/a'}
-- Tool calls: ${s.toolCalls}${s.toolFailures ? ` (${s.toolFailures} failed)` : ''}
+- Tool calls: ${s.toolCalls}${s.toolFailures ? ` (${s.toolFailures} failed)` : ''}${subagentUsage(adapter)}
 
 Everything runs locally; nothing is billed.`,
       };
@@ -942,11 +956,28 @@ Everything runs locally; nothing is billed.`,
     }
 
     case 'agents': {
+      const manager = adapter.getSubagents();
+      if (args[0] === 'stop') {
+        const id = args[1] ?? manager.running()?.id;
+        if (!id) return { kind: 'text', tone: 'error', text: 'No subagent is running.' };
+        return manager.stop(id, 'user')
+          ? { kind: 'text', tone: 'info', text: `Stopping ${id}. The agent will be told.` }
+          : { kind: 'text', tone: 'error', text: `${id} is not running.` };
+      }
       const agents = loadSubagents();
+      const live = manager.list();
+      const liveText = live.length
+        ? `**This session**\n${live
+            .map(
+              a =>
+                `- **${a.id}** *${a.status}${a.background ? ', background' : ''}*: ${a.description}${a.status === 'running' && a.activity ? ` (now: ${a.activity})` : ''} · ${(a.promptTokens + a.completionTokens).toLocaleString()} tokens`
+            )
+            .join('\n')}\n\n`
+        : '';
       return {
         kind: 'text',
         markdown: true,
-        text: `**Subagents** (used through the \`task\` tool)\n${agents.map(a => `- **${a.name}** *${a.scope}*${a.tools ? ` [${a.tools.join(', ')}]` : ''}: ${a.description}`).join('\n')}\n\nAdd your own in \`.shell-ai/agents/<name>.md\` (frontmatter: name, description, tools, model).`,
+        text: `${liveText}**Subagents** (started with the \`task\` tool)\n${agents.map(a => `- **${a.name}** *${a.scope}*${a.tools ? ` [${a.tools.join(', ')}]` : ''}: ${a.description}`).join('\n')}\n\n\`/agents stop [id]\` stops a running subagent. Add your own in \`.shell-ai/agents/<name>.md\` (frontmatter: name, description, tools, model).`,
       };
     }
 
@@ -1049,7 +1080,8 @@ export function traceText(
       toolMs += d.ms ?? 0;
       return `- ${d.ok ? '✓' : '✗'} ${d.tool} ${((d.ms ?? 0) / 1000).toFixed(1)}s${d.error ? ` — ${String(d.error).slice(0, 60)}` : ''}`;
     });
-    return `**Turn ${id}**: model ${(modelMs / 1000).toFixed(1)}s, tools ${(toolMs / 1000).toFixed(1)}s\n${lines.join('\n')}`;
+    const agent = items[0]?.details?.agentId;
+    return `**${agent ? `${agent}, turn` : 'Turn'} ${id}**: model ${(modelMs / 1000).toFixed(1)}s, tools ${(toolMs / 1000).toFixed(1)}s\n${lines.join('\n')}`;
   });
   return sections.join('\n\n');
 }

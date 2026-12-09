@@ -1,7 +1,13 @@
 import { randomUUID } from 'crypto';
 
 import { Command } from 'commander';
-import { ConfigManager, MCPManager, PERMISSION_MODES, logger } from '@shell-ai/core';
+import {
+  ConfigManager,
+  MCPManager,
+  PERMISSION_MODES,
+  logger,
+  normalizePermissionMode,
+} from '@shell-ai/core';
 
 import { ensureModelInstalled } from './onboarding.js';
 import { registerMcpCommand } from './mcp-command.js';
@@ -72,14 +78,15 @@ export async function main(): Promise<void> {
         configManager.updateConfig({ systemPrompt: options.system }, sessionOnly);
       }
       if (options.mode !== undefined) {
-        if (!PERMISSION_MODES.includes(options.mode)) {
+        const mode = normalizePermissionMode(options.mode);
+        if (!mode) {
           console.error(
             `Unknown --mode "${options.mode}". Use one of: ${PERMISSION_MODES.join(', ')}`
           );
           process.exitCode = 1;
           return;
         }
-        const permissions = { ...configManager.getConfig().permissions, mode: options.mode };
+        const permissions = { ...configManager.getConfig().permissions, mode };
         configManager.updateConfig({ permissions }, sessionOnly);
       }
       if (options.allowedTools !== undefined) {
@@ -124,6 +131,10 @@ export async function main(): Promise<void> {
         const result = await runHeadless(adapter.getAgent(), prompt, {
           format: options.outputFormat,
           signal: controller.signal,
+          nextTurn: async () => {
+            await adapter.getSubagents().waitForBackground();
+            return adapter.takeNotificationTurn();
+          },
         });
         await adapter.shutdown();
         await mcpManager.shutdown();

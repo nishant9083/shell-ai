@@ -38,7 +38,9 @@ describe('FactStore', () => {
   it('adds, persists and lists facts by scope', () => {
     const s = store();
     expect(s.add({ content: 'Run tests with npm test', category: 'command' }).ok).toBe(true);
-    expect(s.add({ content: 'Prefers tabs over spaces', scope: 'user', category: 'preference' }).ok).toBe(true);
+    expect(
+      s.add({ content: 'Prefers tabs over spaces', scope: 'user', category: 'preference' }).ok
+    ).toBe(true);
 
     const reloaded = store();
     expect(reloaded.list('project').map(f => f.content)).toEqual(['Run tests with npm test']);
@@ -163,7 +165,13 @@ describe('prompt builder', () => {
   });
 
   it('only mentions tools that exist and includes the environment', () => {
-    const prompt = buildSystemPrompt({ profile: 'standard', tools, env, mode: 'default', instructions: [] });
+    const prompt = buildSystemPrompt({
+      profile: 'standard',
+      tools,
+      env,
+      mode: 'manual',
+      instructions: [],
+    });
     expect(prompt).toContain('Run commands with `shell`');
     expect(prompt).toContain('- bash: Bash (default)');
     expect(prompt).toContain('- zsh: Zsh');
@@ -182,14 +190,18 @@ describe('prompt builder', () => {
       tools,
       env,
       mode: 'plan',
-      instructions: [{ path: '/work/app/AGENTS.md', scope: 'project', content: 'Use pnpm.', truncated: false }],
+      instructions: [
+        { path: '/work/app/AGENTS.md', scope: 'project', content: 'Use pnpm.', truncated: false },
+      ],
     });
     expect(prompt).toContain('plan mode');
-    expect(prompt).toContain('<instructions source="/work/app/AGENTS.md" scope="project">\nUse pnpm.');
+    expect(prompt).toContain(
+      '<instructions source="/work/app/AGENTS.md" scope="project">\nUse pnpm.'
+    );
   });
 
   it('is deterministic for the same inputs (stable prefix for KV-cache reuse)', () => {
-    const ctx = { profile: 'full' as const, tools, env, mode: 'default' as const, instructions: [] };
+    const ctx = { profile: 'full' as const, tools, env, mode: 'manual' as const, instructions: [] };
     expect(buildSystemPrompt(ctx)).toBe(buildSystemPrompt(ctx));
   });
 
@@ -198,7 +210,7 @@ describe('prompt builder', () => {
       profile: 'standard',
       tools,
       env,
-      mode: 'default',
+      mode: 'manual',
       instructions: [],
       customBase: 'You are a pirate coder.',
     });
@@ -208,7 +220,9 @@ describe('prompt builder', () => {
 
   it('attaches memories to the user message', () => {
     expect(withTurnContext('hi', '')).toBe('hi');
-    expect(withTurnContext('fix it', '- [command] npm test')).toMatch(/^<memory>[\s\S]*npm test[\s\S]*<\/memory>\n\nfix it$/);
+    expect(withTurnContext('fix it', '- [command] npm test')).toMatch(
+      /^<memory>[\s\S]*npm test[\s\S]*<\/memory>\n\nfix it$/
+    );
   });
 });
 
@@ -224,8 +238,15 @@ describe('SessionStore', () => {
     s.append([{ role: 'user', content: 'next' }]);
 
     const loaded = sessions.load(s.id.slice(0, 12))!;
-    expect(loaded.messages.map(m => m.content)).toEqual(['<conversation_summary>…</conversation_summary>', 'next']);
-    expect(sessions.list()[0]).toMatchObject({ id: s.id, title: 'Refactor the auth module', model: 'qwen3' });
+    expect(loaded.messages.map(m => m.content)).toEqual([
+      '<conversation_summary>…</conversation_summary>',
+      'next',
+    ]);
+    expect(sessions.list()[0]).toMatchObject({
+      id: s.id,
+      title: 'Refactor the auth module',
+      model: 'qwen3',
+    });
     expect(sessions.latest()?.id).toBe(s.id);
   });
 

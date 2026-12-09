@@ -1,14 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { z } from 'zod';
-
-import { Agent } from '../agent/loop.js';
-import { ApprovalRequest, ApprovalResponse } from '../agent/events.js';
-import { PermissionEngine } from '../permissions/engine.js';
-import { Provider } from '../provider/types.js';
 import { projectRoot, shellAIHome } from '../store/paths.js';
-import { AgentTool, ToolKind, defineTool, fail, ok } from '../tools/tool.js';
+import { AgentTool, ToolKind } from '../tools/tool.js';
 import { logger } from '../utils/logger.js';
 
 import { parseFrontmatter } from './commands.js';
@@ -40,18 +34,28 @@ export interface SubagentDefinition {
   scope: 'builtin' | 'user' | 'project';
 }
 
-const REPORT_RULES = `
-When you are done, reply with a concise report for the agent that delegated this task:
+export const MAX_SUBAGENT_STEPS = 25;
+
+const WORKING_RULES = `
+# How you work
+- You are a subagent: another agent gave you this task. You do it by calling tools, over as many steps as you need (up to ${MAX_SUBAGENT_STEPS} model calls). This is not a single reply: start with a tool call.
+- Never decline a task because it looks large. Do the most important part first, as much as fits, and report what is left.
+- When something is unclear, make a reasonable choice and say so in your report. Only when you are truly blocked by a decision that is not yours (for example, which of two incompatible designs to use), stop and end your reply with one clear question. The agent that gave you the task can answer it and continue you.
+- Messages from that agent can arrive while you work, marked <agent_message from="main">. Take them into account.
+- Work only on the task you were given.
+
+# Your final reply
+When you are done, or cannot go further, reply with a concise report for the agent that delegated this task:
 - what you found or did, with file paths and line numbers where relevant
-- anything left undone or uncertain
-Do not ask questions; you cannot get answers. Work only on the task you were given.`;
+- anything left undone or uncertain, and what blocked you (the command, error or missing information)
+- your question, if you need an answer to go on`;
 
 export const BUILTIN_SUBAGENTS: SubagentDefinition[] = [
   {
     name: 'explore',
     description:
       'Read-only investigation: find where something is implemented, trace how code works, gather facts across many files. Cannot change anything.',
-    systemPrompt: `You are a code exploration subagent. Search and read the codebase to answer the question you are given. Use grep and glob to locate code, then read only the relevant parts. Be thorough but efficient.${REPORT_RULES}`,
+    systemPrompt: `You are a code exploration subagent. Search and read the codebase to answer the question you are given. Use grep and glob to locate code, then read only the relevant parts. Be thorough but efficient.${WORKING_RULES}`,
     tools: ['read', 'meta'],
     scope: 'builtin',
   },
@@ -59,7 +63,7 @@ export const BUILTIN_SUBAGENTS: SubagentDefinition[] = [
     name: 'general',
     description:
       'General multi-step task in its own context (e.g. implement a small isolated change and run its tests). Uses the same tools and approvals as you.',
-    systemPrompt: `You are a subagent completing one self-contained software task. Investigate first, make focused changes that follow the project's conventions, and verify them (run tests or builds when available).${REPORT_RULES}`,
+    systemPrompt: `You are a subagent completing one self-contained software task. Investigate first, make focused changes that follow the project's conventions, and verify them (run tests or builds when available).${WORKING_RULES}`,
     scope: 'builtin',
   },
 ];
@@ -100,7 +104,7 @@ export function loadSubagents(cwd: string = process.cwd()): SubagentDefinition[]
         byName.set(name, {
           name,
           description: String(data.description ?? body.trim().split('\n')[0] ?? name),
-          systemPrompt: `${body.trim()}\n${REPORT_RULES}`,
+          systemPrompt: `${body.trim()}\n${WORKING_RULES}`,
           tools,
           model: typeof data.model === 'string' ? data.model : undefined,
           scope,
@@ -115,104 +119,15 @@ export function loadSubagents(cwd: string = process.cwd()): SubagentDefinition[]
 
 const KINDS: ToolKind[] = ['read', 'write', 'exec', 'network', 'meta'];
 
-/** Tools a subagent may use: filtered by its definition, never including `task`. */
+/** Tools only the main agent has: subagents cannot start or steer other agents. */
+export const MAIN_AGENT_ONLY_TOOLS = new Set(['task', 'message_agent', 'stop_agent', 'todo_write']);
+
+/** Tools a subagent may use: filtered by its definition, never the main agent's own. */
 export function toolsForSubagent(def: SubagentDefinition, all: AgentTool[]): AgentTool[] {
-  const available = all.filter(t => t.name !== 'task' && t.name !== 'todo_write');
+  const available = all.filter(t => !MAIN_AGENT_ONLY_TOOLS.has(t.name));
   if (!def.tools || def.tools.length === 0) return available;
   const wanted = new Set(def.tools);
   return available.filter(
     t => wanted.has(t.name) || (KINDS.includes(t.kind) && wanted.has(t.kind))
   );
-}
-
-export interface TaskToolOptions {
-  provider: Provider;
-  /** Model for subagents (e.g. a fast model); defaults to the main model. */
-  model: () => string;
-  /** The parent's tools (read at call time, so MCP changes are picked up). */
-  tools: () => AgentTool[];
-  permissions: PermissionEngine;
-  requestApproval: (request: ApprovalRequest) => Promise<ApprovalResponse>;
-  /** Environment and project context to give subagents (from the main system prompt). */
-  context: () => string;
-  contextWindow: number;
-  maxTokens: number;
-  temperature?: number;
-  subagents: () => SubagentDefinition[];
-  cwd?: () => string;
-  maxSteps?: number;
-}
-
-export function createTaskTool(options: TaskToolOptions): AgentTool {
-  const list = options
-    .subagents()
-    .map(a => `- ${a.name}: ${a.description}`)
-    .join('\n');
-  return defineTool({
-    name: 'task',
-    kind: 'meta',
-    description:
-      `Delegate a self-contained task to a subagent that works in its own context and returns a report. ` +
-      `Use it for broad searches or investigations that would otherwise fill your context, or for an isolated subtask. ` +
-      `Give complete instructions: the subagent cannot see this conversation.\nSubagents:\n${list}`,
-    schema: z.object({
-      description: z.string().describe('Three to six words describing the task'),
-      prompt: z.string().min(10).describe('Complete, self-contained instructions for the subagent'),
-      agent: z.string().optional().describe('Subagent name (default: explore)'),
-    }),
-    async run({ description, prompt, agent: agentName }, ctx) {
-      const defs = options.subagents();
-      const def = defs.find(d => d.name === (agentName ?? 'explore'));
-      if (!def)
-        return fail(
-          `Unknown subagent "${agentName}". Available: ${defs.map(d => d.name).join(', ')}`
-        );
-      const tools = toolsForSubagent(def, options.tools());
-      const child = new Agent({
-        provider: options.provider,
-        model: def.model ?? options.model(),
-        tools,
-        permissions: options.permissions,
-        systemPrompt: `${def.systemPrompt}\n\n${options.context()}`,
-        contextWindow: options.contextWindow,
-        maxTokens: options.maxTokens,
-        temperature: options.temperature,
-        maxSteps: options.maxSteps ?? 25,
-        autoCompact: true,
-        requestApproval: options.requestApproval,
-        cwd: options.cwd,
-      });
-      ctx.emit?.({ type: 'output', text: `${def.name}: ${description}\n` });
-      let report = '';
-      let error: string | undefined;
-      let steps = 0;
-      for await (const event of child.run(prompt, ctx.signal)) {
-        if (event.type === 'tool_start') {
-          steps++;
-          const target = String(
-            event.input.path ??
-              event.input.pattern ??
-              event.input.command ??
-              event.input.query ??
-              ''
-          );
-          ctx.emit?.({ type: 'output', text: `  ${event.name} ${target}\n` });
-        } else if (event.type === 'assistant_message') {
-          report = event.text;
-        } else if (event.type === 'error') {
-          error = event.error.message;
-        } else if (event.type === 'done' && event.reason === 'cancelled') {
-          throw new Error('aborted');
-        }
-      }
-      if (!report)
-        return fail(
-          `The ${def.name} subagent did not produce a report${error ? `: ${error}` : ''}.`
-        );
-      return ok(`${report}${error ? `\n\n(The subagent stopped early: ${error})` : ''}`, {
-        agent: def.name,
-        steps,
-      });
-    },
-  });
 }

@@ -169,6 +169,7 @@ export function App({ controller, glyphs, version, cwd }: AppProps) {
               branch={state.branch}
               hint={state.hint}
               queued={state.queued.length}
+              agent={state.agentStatus}
             />
           </>
         )}
