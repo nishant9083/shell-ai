@@ -12,6 +12,6 @@
     "test": "cd ../.. && vitest run packages/evals"
   },
   "dependencies": {
-    "@shell-ai/core": "^2.0.0-preview.0"
+    "@shell-ai/core": "^2.0.0-preview.1"
   }
 }
