@@ -2,9 +2,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
- * Snapshots of files before the agent changes them, grouped by turn, so a turn's file
- * changes can be undone. Covers changes made through the file tools; changes made by
- * shell commands are not tracked.
+ * One checkpoint per user turn, begun when the user's message is accepted. It records each
+ * file as it was before its first change in that turn, by the agent or by any subagent it
+ * started, so undoing the turn returns the files to their state just before the message.
+ * Every turn has a checkpoint, even one that changed nothing, so the checkpoints stay in
+ * step with the conversation's turns. Covers changes made through the file tools; changes
+ * made by shell commands are not tracked.
  */
 
 export interface FileSnapshot {
@@ -52,15 +55,26 @@ export class CheckpointStore {
     }
   }
 
-  /** Snapshot a file before it is changed. Only the first snapshot per turn is kept. */
-  snapshot(turnId: string, file: string): void {
-    const abs = path.resolve(file);
+  /** Start the checkpoint for a user turn. Call it once per turn, before any tool runs. */
+  begin(turnId: string): void {
+    this.checkpointFor(turnId);
+    this.save();
+  }
+
+  private checkpointFor(turnId: string): Checkpoint {
     let checkpoint = this.checkpoints.find(c => c.turnId === turnId);
     if (!checkpoint) {
       checkpoint = { turnId, createdAt: new Date().toISOString(), files: [] };
       this.checkpoints.push(checkpoint);
       if (this.checkpoints.length > MAX_CHECKPOINTS) this.checkpoints.shift();
     }
+    return checkpoint;
+  }
+
+  /** Snapshot a file before it is changed. Only the first snapshot per turn is kept. */
+  snapshot(turnId: string, file: string): void {
+    const abs = path.resolve(file);
+    const checkpoint = this.checkpointFor(turnId);
     if (checkpoint.files.some(f => f.path === abs)) return;
     let before: string | null = null;
     try {
@@ -78,9 +92,12 @@ export class CheckpointStore {
     return this.checkpoints.filter(c => c.files.length > 0);
   }
 
-  /** Restore the files changed in the most recent checkpoint and remove it. */
+  /**
+   * Undo the most recent turn: restore every file it changed to its state before the turn,
+   * and remove its checkpoint. The result lists nothing when the turn changed no files.
+   */
   undoLast(): RestoreResult | undefined {
-    const checkpoint = this.list().at(-1);
+    const checkpoint = this.checkpoints.at(-1);
     if (!checkpoint) return undefined;
     const result: RestoreResult = {
       turnId: checkpoint.turnId,

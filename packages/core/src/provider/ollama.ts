@@ -1,11 +1,13 @@
 import { Ollama, Message as OllamaMessage, Tool as OllamaTool } from 'ollama';
 
 import {
+  ContextOverflowError,
   ModelNotFoundError,
   ProviderUnavailableError,
   ShellAIError,
   UserAbortError,
   isAbortError,
+  isContextOverflowMessage,
 } from '../errors/index.js';
 
 import {
@@ -15,6 +17,7 @@ import {
   ProviderMessage,
   StreamChunk,
   ToolCallRequest,
+  imageBase64,
 } from './types.js';
 
 let callCounter = 0;
@@ -37,9 +40,14 @@ function toOllamaMessage(message: ProviderMessage): OllamaMessage {
         })),
       };
     case 'tool':
-      return { role: 'tool', content: message.content, tool_name: message.toolName };
+      return {
+        role: 'tool',
+        content: message.content,
+        tool_name: message.toolName,
+        images: message.images?.map(imageBase64),
+      };
     case 'user':
-      return { role: 'user', content: message.content, images: message.images };
+      return { role: 'user', content: message.content, images: message.images?.map(imageBase64) };
     default:
       return { role: message.role, content: message.content };
   }
@@ -54,6 +62,7 @@ export function mapOllamaError(error: unknown, baseUrl: string, model?: string):
   if (err?.status_code === 404 || /model .*not found|try pulling it/i.test(message)) {
     return new ModelNotFoundError(model ?? 'unknown', error);
   }
+  if (isContextOverflowMessage(message)) return new ContextOverflowError(error);
   if (
     /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|socket hang up/i.test(message) ||
     /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET/.test(err?.cause?.code ?? '')

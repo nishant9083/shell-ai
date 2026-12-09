@@ -7,7 +7,7 @@ Use this when a tool call fails, or when you are about to retry something that a
 ## Rules
 
 1. Read the whole error. It usually says what to do next.
-2. Never send the same failing call again unchanged. After 3 identical failures the turn is stopped ("The agent kept repeating a failing tool call").
+2. Never send the same failing call again unchanged. After 3 identical failures the turn is stopped ("The agent kept repeating a failing tool call"). The same goes for proposing a denied call again: after 3 the turn stops ("The agent kept proposing a tool call that was denied").
 3. Change one thing per retry, based on what the error said.
 4. If two different fixes fail, stop. Tell the user what you tried and what the error says, and ask.
 5. A denied or blocked call is a decision, not a bug. Do not retry it or work around it.

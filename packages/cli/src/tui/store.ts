@@ -1,3 +1,4 @@
+import { AGENT_MESSAGE_TAG, NOTIFICATION_TURN_PREFIX } from '@shell-ai/core';
 import type {
   AgentEvent,
   PermissionMode,
@@ -28,6 +29,8 @@ export interface ToolView {
   result?: string;
   display?: unknown;
   reason?: string;
+  /** Auto mode: the reviewer's reason for letting this call run without asking. */
+  autoApproved?: string;
   startedAt: number;
   durationMs?: number;
 }
@@ -51,6 +54,10 @@ export interface ApprovalView {
   input: Record<string, unknown>;
   description: string;
   suggestedRule: string;
+  /** Why the user is asked, e.g. the auto-mode reviewer's reason. */
+  note?: string;
+  /** The subagent asking; absent for the main agent. */
+  agent?: string;
   /** Before/after text for file changes, to render a diff. */
   diff?: { path: string; before: string; after: string };
 }
@@ -81,9 +88,13 @@ export interface AppState {
   branch?: string;
   sessionId: string;
   queued: string[];
+  /** The running subagent and what it is doing, for the status line. */
+  agentStatus?: string;
   approval?: ApprovalView;
   /** Tool inputs seen in approval requests, for tools that are then denied. */
   approvalInputs: Record<string, Record<string, unknown>>;
+  /** Auto-mode reviewer reasons for calls it let through, until the tool starts. */
+  autoApproved: Record<string, string>;
   showThinking: boolean;
   verbose: boolean;
   /** Transient one-line hint shown under the prompt (e.g. "Press Ctrl+C again to exit"). */
@@ -94,6 +105,7 @@ export type Action =
   | { type: 'agent'; event: AgentEvent }
   | { type: 'user'; text: string }
   | { type: 'turn-start' }
+  | { type: 'agent-status'; agentStatus?: string }
   | { type: 'notice'; text: string; tone?: Tone; markdown?: boolean }
   | { type: 'error'; message: string; hint?: string }
   | { type: 'approval'; approval?: ApprovalView }
@@ -114,12 +126,27 @@ export function displayUserText(content: string): string {
   return attached.length ? `${text}\n(attached: ${attached.join(', ')})` : text;
 }
 
+/**
+ * For a message from a subagent (or a turn that hands such messages to the main agent), one
+ * line per message saying who it is from and what happened; undefined for other messages.
+ */
+export function agentMessageNotice(content: string): string | undefined {
+  const text = displayUserText(content);
+  if (!text.startsWith(AGENT_MESSAGE_TAG) && !text.startsWith(NOTIFICATION_TURN_PREFIX))
+    return undefined;
+  const lines = [...text.matchAll(/<agent_message from="([^"]+)"[^>]*>\n([^\n]*)/g)].map(m =>
+    m[1] === 'main' ? 'Message to a subagent' : m[2].replace(/:$/, '')
+  );
+  return lines.join('\n') || undefined;
+}
+
 /** Rebuild transcript items from saved conversation messages (for resumed sessions). */
 export function messagesToItems(messages: ProviderMessage[]): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   for (const message of messages) {
     if (message.role === 'user') {
+      const fromAgent = agentMessageNotice(message.content);
       if (message.content.startsWith('<conversation_summary>')) {
         items.push({
           id: id(),
@@ -127,6 +154,8 @@ export function messagesToItems(messages: ProviderMessage[]): TranscriptItem[] {
           tone: 'info',
           text: 'Earlier conversation was summarized.',
         });
+      } else if (fromAgent) {
+        items.push({ id: id(), kind: 'notice', tone: 'info', text: fromAgent });
       } else {
         items.push({ id: id(), kind: 'user', text: displayUserText(message.content) });
       }
@@ -177,6 +206,7 @@ export function initialState(
     todos: [],
     queued: [],
     approvalInputs: {},
+    autoApproved: {},
     showThinking: false,
     verbose: false,
     ...init,
@@ -208,6 +238,7 @@ function finishTurn(state: AppState): AppState {
     turnStartedAt: undefined,
     approval: undefined,
     approvalInputs: {},
+    autoApproved: {},
   };
 }
 
@@ -245,9 +276,14 @@ function reduceAgentEvent(state: AppState, event: AgentEvent): AppState {
             status: 'running',
             output: '',
             startedAt: Date.now(),
+            autoApproved: state.autoApproved[event.id],
           },
         ],
       };
+    case 'tool_reviewed':
+      return event.allowed
+        ? { ...state, autoApproved: { ...state.autoApproved, [event.id]: event.reason } }
+        : state;
     case 'tool_output':
       return {
         ...state,
@@ -305,9 +341,20 @@ function reduceAgentEvent(state: AppState, event: AgentEvent): AppState {
         ...state,
         turnTokens: (state.turnTokens ?? 0) + (event.usage.completionTokens ?? 0),
         usage: {
-          contextUsed: event.contextUsed,
-          contextWindow: event.contextWindow,
+          contextUsed: state.usage?.contextUsed ?? event.contextUsed,
+          contextWindow: state.usage?.contextWindow ?? event.contextWindow,
           tokensPerSecond: event.usage.tokensPerSecond,
+        },
+      };
+    case 'context':
+      // The gauge measures the prompt against its room (window less the reply reserve),
+      // the same measure auto-compaction uses, so it reads about 80% when that starts.
+      return {
+        ...state,
+        usage: {
+          contextUsed: event.used,
+          contextWindow: event.limit,
+          tokensPerSecond: state.usage?.tokensPerSecond,
         },
       };
     case 'compaction':
@@ -328,6 +375,12 @@ function reduceAgentEvent(state: AppState, event: AgentEvent): AppState {
       };
     case 'status':
       return { ...state, status: event.message };
+    case 'agent_message': {
+      const text = agentMessageNotice(event.text);
+      return text
+        ? { ...state, items: [...state.items, { id: id(), kind: 'notice', tone: 'info', text }] }
+        : state;
+    }
     case 'error':
       return {
         ...state,
@@ -415,6 +468,8 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     case 'queue':
       return { ...state, queued: action.queued };
+    case 'agent-status':
+      return { ...state, agentStatus: action.agentStatus };
     case 'patch':
       return { ...state, ...action.patch };
     case 'append-tool':

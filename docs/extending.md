@@ -105,7 +105,8 @@ Hooks run your commands when something happens, for example to format files afte
 | `PreToolUse` | Before a tool runs | Blocks the call. Your stderr is the reason given to the agent. |
 | `PostToolUse` | After a tool runs | Your stderr is sent to the agent (e.g. lint errors to fix) |
 | `UserPromptSubmit` | When you send a message | Blocks the message. Plain stdout is added to it as context. |
-| `Stop` | When a turn ends | — |
+| `Stop` | When a turn of the main agent ends | — |
+| `SubagentStop` | When a subagent replies or is stopped (input: `agent_id`, `reply`, `reason`) | — |
 
 - **`matcher`** is a regular expression that must match the whole tool name (`edit_file|write_file`, `mcp__github__.*`). Leave it out, or use `*`, to match every tool.
 - **`timeout`** is in seconds (default 60).
@@ -122,11 +123,19 @@ Hooks run your commands when something happens, for example to format files afte
 
 ## Subagents
 
-The agent can hand a self-contained job to a subagent with the `task` tool, for example "find every place that reads the config". The subagent works in its own empty context, and only its final report comes back. This keeps long investigations from filling a local model's limited context window.
+The agent can hand a self-contained job to a subagent, for example "find every place that reads the config". The subagent works in its own context, and only its reply comes back. This keeps long investigations from filling a local model's limited context window.
+
+The main agent coordinates, and subagents talk only to it:
+
+- **`task`** starts a subagent. By default the main agent waits for the reply. With `background: true` it keeps working, and the reply arrives later as a notification. If the main agent is idle by then, Shell AI starts a turn to hand it over; your own queued messages go first. In headless mode (`-p`), the run waits for background subagents before it exits.
+- **Replies:** a subagent replies with a report, or with a question when it is blocked by a decision that isn't its own. Each reply ends with an activity line (tool calls made, files changed) that the main agent can check the reply against.
+- **`message_agent`** continues a subagent by id (such as `general-1`), with its whole history. That's how the main agent answers its question or gives it the next piece of work. A message to a subagent that is still running reaches it before its next step.
+- **`stop_agent`** stops a running subagent. You can stop one with `/agents stop <id>`; the main agent is then told.
+- **One at a time:** only one subagent runs at once, alongside the main agent. Starting another while one runs is refused with a note to wait, message it or stop it.
 
 - **Built in:**
   - `explore`: read-only, for searching and reading.
-  - `general`: all tools except `task`.
+  - `general`: all tools except the main agent's own (`task`, `message_agent`, `stop_agent`, `todo_write`).
 - **Your own:** add `.shell-ai/agents/<name>.md` or `~/.shell-ai/agents/<name>.md`:
 
   ```markdown
@@ -140,9 +149,13 @@ The agent can hand a self-contained job to a subagent with the `task` tool, for 
   ```
 
   `tools` accepts tool names or kinds (`read`, `write`, `exec`, `network`, `meta`) and defaults to all tools. `model` is optional.
-- **Approvals:** subagents follow the same permissions and approvals as the main agent, and cannot start further subagents.
+- **Approvals:** subagents follow the same permission mode, rules and approvals as the main agent. Their approval dialogs name the subagent. They cannot start or message other agents.
+- **Hooks:** your `PreToolUse` and `PostToolUse` hooks run for subagent tool calls too, and `SubagentStop` runs when a subagent replies or stops (its JSON input has `agent_id`, `reply` and `reason`).
+- **Files:** each subagent keeps its own record of the files it has read. If another agent changes a file after it read it, its edit is refused until it reads the file again.
+- **Undo:** a subagent's file changes belong to the turn that is current when it makes them, so `/undo` reverts them together with the main agent's. `/undo` also stops a running background subagent first.
 - **Fast model:** set `models.fast` in the config to run subagents (and conversation summaries) on a smaller, faster model.
-- **Listing:** `/agents` lists them.
+- **Listing:** `/agents` lists the definitions and this session's subagents, with their status, current activity and tokens. `/usage` and `/trace` include subagent model calls.
+- **Lifetime:** subagents live for the session; the 10 most recent finished ones are kept for continuing. They are not restored when you resume a session.
 
 ## Skills
 

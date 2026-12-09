@@ -15,7 +15,7 @@
 ╭──────────────────────────────────────────────────╮
 │ › Ask anything, / for commands, @ to attach a file │
 ╰──────────────────────────────────────────────────╯
-qwen3.5:9b · default · ctx 34% · 41 tok/s · main
+qwen3.5:9b · auto · ctx 34% · 41 tok/s · main
 ```
 
 - The conversation flows into your terminal's normal scrollback, so you can scroll, select and copy with your terminal's usual tools.
@@ -23,7 +23,7 @@ qwen3.5:9b · default · ctx 34% · 41 tok/s · main
 - The status line shows:
   - the model
   - the permission mode
-  - how full the context window is (yellow at 70%, red at 90%)
+  - how full the prompt is, out of the context window less the space kept for the reply (yellow at 70%, red at 90%). Older turns are compacted when it reaches 80%.
   - generation speed
   - the git branch
 
@@ -69,7 +69,7 @@ Pasted text is inserted as one block, and very long pastes are shown collapsed i
 | `/clear` | Clear the screen; the conversation continues |
 | `/model [name]` | Pick a model (badges show tool support, thinking, vision and context size) |
 | `/mode [mode]`, `/plan` | Permission mode; toggle plan mode |
-| `/undo` | Revert the file changes of the last turn and remove it from the conversation |
+| `/undo` | Restore files to their state before your last message and remove that turn from the conversation |
 | `/compact [focus]` | Summarize older turns to free up context |
 | `/context` | What is using the context window |
 | `/usage` | Tokens, model calls and speed this session |
@@ -85,7 +85,8 @@ Pasted text is inserted as one block, and very long pastes are shown collapsed i
 | `/theme [name]` | `dark`, `light`, `high-contrast` or `mono` |
 | `/jobs` | Background commands started by the agent |
 | `/mcp [trust\|reconnect]` | MCP servers, their tools and prompts |
-| `/commands`, `/agents`, `/skills`, `/hooks [trust\|reload]` | Extensions (see [Extending](extending.md)) |
+| `/agents [stop <id>]` | Subagent definitions, this session's subagents, and stopping a running one |
+| `/commands`, `/skills`, `/hooks [trust\|reload]` | Extensions (see [Extending](extending.md)) |
 | `/doctor` | Check the server, model, shells and tools |
 | `/info`, `/logs`, `/prompt` | Paths and session; log viewer; the system prompt |
 | `/thinking`, `/verbose` | Same as Ctrl+T and Ctrl+O |
@@ -99,16 +100,20 @@ Your own commands from `.shell-ai/commands/` appear in the palette too; see [Ext
 
 | Mode | Behavior |
 | --- | --- |
-| `default` | Reading is free; edits and commands ask first |
-| `acceptEdits` | File edits are applied without asking; commands still ask |
+| `auto` (default) | Reading and edits inside the project run without asking. Any other call that would ask, such as a command, a network request or an edit outside the project, goes to a reviewer model first. It lets routine work through (tests, builds, installs, local git) and asks you about risky calls. |
+| `manual` | Reading is free; edits and commands ask first |
 | `plan` | Read-only: the agent investigates and proposes a plan, then waits for you |
 | `bypass` | Nothing asks. Use only in a throwaway environment. |
 
-Switch with Shift+Tab, `/mode`, or `--mode` on the command line. Destructive commands such as `rm -rf /` are blocked in every mode. See [Tools and permissions](tools-and-permissions.md).
+In `auto` mode the reviewer runs on `models.fast` when one is set, otherwise on the current model. Tool calls it approved are marked `auto-approved`. When it passes a call to you, the dialog shows its reason. If the reviewer fails or gives no clear answer, you are asked; it never approves on failure. In headless mode, calls it passes on are denied.
+
+Switch with Shift+Tab (`auto` → `manual` → `plan`), `/mode`, or `--mode` on the command line. `/plan` turns plan mode on, and off again back to the mode you were in. The pre-2.0 names still work: `default` means `manual` and `acceptEdits` means `auto`. Destructive commands such as `rm -rf /` are blocked in every mode. See [Tools and permissions](tools-and-permissions.md).
 
 ## Undo
 
-Every file the agent changes is checkpointed before the change. `/undo` restores the files changed in the last turn and removes that turn from the conversation, so you can rephrase and try again.
+Each message you send starts a checkpoint. Every file changed during that turn, by the agent or by a subagent it started, is saved there before its first change. `/undo` returns those files to their state just before your last message and removes that turn from the conversation, so you can rephrase and try again. Run it again to go back one more message.
+
+Changes made by shell commands (for example `git checkout` or a code generator) are not tracked and stay as they are.
 
 ## Sessions
 
@@ -124,6 +129,7 @@ Inside the app, `/resume` opens a picker. A resumed session shows its earlier tr
 ## Context and memory
 
 - **Context window:** long conversations are compacted automatically. Old tool output is cleared first, then older turns are summarized. `/compact` does this on demand, and `/context` shows what is using the space.
+- **Images:** with a vision model (the `/model` picker shows a vision badge; on OpenAI-compatible servers, list it in [`visionModels`](configuration.md)), the agent can look at image files: give it the path, for example `what's wrong in ./screenshot.png?`, or drag the file into the terminal. It opens png, jpg, gif and webp files up to 10 MB. Images count toward the context, are removed with old tool output when space runs low, and aren't kept in saved sessions.
 - **Instruction files:** `AGENTS.md` (or `SHELLAI.md`) are included in every request. They are read from `~/.shell-ai/`, from the project root, and from folders down to where you started Shell AI.
 - **Saved facts:** the agent can remember facts with its memory tools, or you can add them with `/memory add`. Relevant ones are attached to your messages automatically.
 - **Repository map:** a short list of the most important files and their definitions is part of the prompt, so the agent knows where things are before it searches.
@@ -135,7 +141,7 @@ Run one prompt without the interface, for scripts and CI:
 ```bash
 sai -p "explain src/index.ts"
 git diff | sai -p "write a commit message for this diff"
-sai -p "fix the failing test" --mode acceptEdits --allowed-tools "shell(npm test*)"
+sai -p "fix the failing test" --mode auto --allowed-tools "shell(npm test*)"
 sai -p "summarize the open TODOs" --output-format json
 ```
 

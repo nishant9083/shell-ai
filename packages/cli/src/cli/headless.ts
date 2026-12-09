@@ -48,7 +48,17 @@ export function buildPrompt(prompt: string, stdinText: string): string {
 export async function runHeadless(
   agent: Agent,
   prompt: string,
-  options: { format: OutputFormat; signal?: AbortSignal; stdout?: Writer; stderr?: Writer }
+  options: {
+    format: OutputFormat;
+    signal?: AbortSignal;
+    stdout?: Writer;
+    stderr?: Writer;
+    /**
+     * After a turn: wait for background subagents and return the input of a turn that hands
+     * their replies to the agent, or undefined when there is nothing left to do.
+     */
+    nextTurn?: () => Promise<string | undefined>;
+  }
 ): Promise<HeadlessResult> {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
@@ -56,27 +66,38 @@ export async function runHeadless(
   const answer: string[] = [];
   let reason: TurnEndReason = 'complete';
 
-  for await (const event of agent.run(prompt, options.signal)) {
-    if (options.format === 'stream-json') {
-      stdout.write(`${JSON.stringify(serialize(event))}\n`);
-    } else if (options.format === 'json') {
-      if (event.type !== 'text_delta' && event.type !== 'thinking_delta') events.push(event);
-    } else if (event.type === 'text_delta') {
-      // Text mode streams the answer as it is generated.
-      stdout.write(event.text);
-    }
+  // A run does not end while background subagents are still working: their replies go to
+  // the agent in another turn.
+  let input: string | undefined = prompt;
+  while (input !== undefined) {
+    await runTurn(input);
+    input =
+      reason === 'complete' && !options.signal?.aborted ? await options.nextTurn?.() : undefined;
+  }
 
-    if (event.type === 'assistant_message') answer.push(event.text);
-    if (event.type === 'tool_start' && options.format === 'text') {
-      stderr.write(`\n[tool] ${event.name}\n`);
+  async function runTurn(turnInput: string): Promise<void> {
+    for await (const event of agent.run(turnInput, options.signal)) {
+      if (options.format === 'stream-json') {
+        stdout.write(`${JSON.stringify(serialize(event))}\n`);
+      } else if (options.format === 'json') {
+        if (event.type !== 'text_delta' && event.type !== 'thinking_delta') events.push(event);
+      } else if (event.type === 'text_delta') {
+        // Text mode streams the answer as it is generated.
+        stdout.write(event.text);
+      }
+
+      if (event.type === 'assistant_message') answer.push(event.text);
+      if (event.type === 'tool_start' && options.format === 'text') {
+        stderr.write(`\n[tool] ${event.name}\n`);
+      }
+      if (event.type === 'tool_denied' && options.format === 'text') {
+        stderr.write(`\n[denied] ${event.name}: ${event.reason}\n`);
+      }
+      if (event.type === 'error' && options.format === 'text') {
+        stderr.write(`\nError: ${event.error.toDisplayString()}\n`);
+      }
+      if (event.type === 'done') reason = event.reason;
     }
-    if (event.type === 'tool_denied' && options.format === 'text') {
-      stderr.write(`\n[denied] ${event.name}: ${event.reason}\n`);
-    }
-    if (event.type === 'error' && options.format === 'text') {
-      stderr.write(`\nError: ${event.error.toDisplayString()}\n`);
-    }
-    if (event.type === 'done') reason = event.reason;
   }
 
   if (options.format === 'text') stdout.write('\n');

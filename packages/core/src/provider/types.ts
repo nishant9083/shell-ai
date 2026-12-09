@@ -12,11 +12,25 @@ export interface ToolCallRequest {
   arguments: Record<string, unknown> | string;
 }
 
+/**
+ * Images are data URLs (`data:image/png;base64,…`); plain base64 is read as PNG. They are
+ * sent only to models that can see images.
+ */
 export type ProviderMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string; images?: string[] }
   | { role: 'assistant'; content: string; thinking?: string; toolCalls?: ToolCallRequest[] }
-  | { role: 'tool'; content: string; toolCallId: string; toolName: string };
+  | { role: 'tool'; content: string; toolCallId: string; toolName: string; images?: string[] };
+
+/** The base64 payload of an image given as a data URL or as plain base64. */
+export function imageBase64(image: string): string {
+  return image.startsWith('data:') ? image.slice(image.indexOf(',') + 1) : image;
+}
+
+/** An image as a data URL; plain base64 is taken to be PNG. */
+export function imageDataUrl(image: string): string {
+  return image.startsWith('data:') ? image : `data:image/png;base64,${image}`;
+}
 
 export interface ToolSpec {
   name: string;

@@ -14,6 +14,10 @@ export interface ToolContext {
   cwd: string;
   /** Id of the current turn (used to group checkpoints). */
   turnId?: string;
+  /** The subagent making the call; absent for the main agent. */
+  agentId?: string;
+  /** Whether the model can see images, so a tool may return them. */
+  vision?: boolean;
   /** Report progress while running, e.g. live shell output or todo updates. */
   emit?: (update: ToolUpdate) => void;
 }
@@ -32,6 +36,8 @@ export interface ToolResult {
   /** Optional structured data for the UI. */
   display?: unknown;
   error?: string;
+  /** Images for the model to see (data URLs), e.g. an image file read_file opened. */
+  images?: string[];
 }
 
 export type ValidationResult =

@@ -25,8 +25,14 @@ import { logger } from '../utils/logger.js';
  * which only run after the user trusts that file's content.
  */
 
-export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop';
-export const HOOK_EVENTS: HookEvent[] = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'];
+export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop' | 'SubagentStop';
+export const HOOK_EVENTS: HookEvent[] = [
+  'PreToolUse',
+  'PostToolUse',
+  'UserPromptSubmit',
+  'Stop',
+  'SubagentStop',
+];
 
 export interface HookSpec {
   /** Regex on the tool name (tool events only); empty or "*" matches everything. */
@@ -58,6 +64,9 @@ export interface HookPayload {
   tool_result?: { ok: boolean; content: string };
   prompt?: string;
   reason?: string;
+  /** SubagentStop: the subagent's id (e.g. general-1) and its final reply. */
+  agent_id?: string;
+  reply?: string;
 }
 
 export function matches(hook: HookSpec, toolName?: string): boolean {

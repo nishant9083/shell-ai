@@ -22,6 +22,8 @@ export function recentTurnsStart(messages: ProviderMessage[], keep: number): num
 }
 
 function prunedNote(message: Extract<ProviderMessage, { role: 'tool' }>): string {
+  if (message.images?.length)
+    return `[Earlier image from ${message.toolName} removed to save context. Run the tool again if you need to see it.]`;
   return `[Earlier output of ${message.toolName} removed to save context (${message.content.length} characters). Run the tool again if you need it.]`;
 }
 
@@ -35,10 +37,11 @@ export function pruneToolOutputs(
 ): { messages: ProviderMessage[]; pruned: number } {
   let pruned = 0;
   const result = messages.map((m, i) => {
-    if (i >= before || m.role !== 'tool' || m.content.length < PRUNE_MIN_CHARS) return m;
-    if (m.content.startsWith('[Earlier output of')) return m;
+    if (i >= before || m.role !== 'tool') return m;
+    if (m.content.length < PRUNE_MIN_CHARS && !m.images?.length) return m;
+    if (m.content.startsWith('[Earlier ')) return m;
     pruned++;
-    return { ...m, content: prunedNote(m) };
+    return { role: m.role, toolCallId: m.toolCallId, toolName: m.toolName, content: prunedNote(m) };
   });
   return { messages: result, pruned };
 }
@@ -59,7 +62,7 @@ export function renderTranscript(messages: ProviderMessage[], maxPerMessage = 15
           return `ASSISTANT: ${clip(m.content)}${calls ? `\n  [called: ${calls}]` : ''}`;
         }
         case 'tool':
-          return `TOOL RESULT (${m.toolName}): ${clip(m.content)}`;
+          return `TOOL RESULT (${m.toolName}): ${clip(m.content)}${m.images?.length ? ' [image]' : ''}`;
         default:
           return `SYSTEM: ${clip(m.content)}`;
       }

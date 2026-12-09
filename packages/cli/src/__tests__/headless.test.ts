@@ -12,7 +12,12 @@ import {
 
 function sink() {
   let out = '';
-  return { write: (s: string) => (out += s), get value() { return out; } };
+  return {
+    write: (s: string) => (out += s),
+    get value() {
+      return out;
+    },
+  };
 }
 
 describe('headless mode', () => {
@@ -33,9 +38,31 @@ describe('headless mode', () => {
 
     await runHeadless(agent as any, 'hi', { format: 'stream-json', stdout, stderr: sink() });
 
-    const events = stdout.value.trim().split('\n').map(line => JSON.parse(line));
+    const events = stdout.value
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
     expect(events[0].type).toBe('turn_start');
     expect(events.at(-1)).toEqual({ type: 'done', reason: 'complete' });
+  });
+
+  it('keeps going while background subagents reply, handing each reply to the agent', async () => {
+    const provider = new MockProvider([
+      [text('Started it.'), done()],
+      [text('All finished.'), done()],
+    ]);
+    const { agent } = makeAgent(provider, []);
+    const replies = ['Update from your background subagents: general-1 replied'];
+
+    await runHeadless(agent as any, 'go', {
+      format: 'json',
+      stdout: sink(),
+      stderr: sink(),
+      nextTurn: async () => replies.shift(),
+    });
+
+    expect(provider.requests).toHaveLength(2);
+    expect(provider.requests[1].messages.at(-1)?.content).toContain('general-1 replied');
   });
 
   it('prints a final JSON result with usage', async () => {
@@ -45,7 +72,11 @@ describe('headless mode', () => {
     await runHeadless(agent as any, 'q', { format: 'json', stdout, stderr: sink() });
 
     const result = JSON.parse(stdout.value);
-    expect(result).toMatchObject({ result: 'answer', reason: 'complete', usage: { promptTokens: 40 } });
+    expect(result).toMatchObject({
+      result: 'answer',
+      reason: 'complete',
+      usage: { promptTokens: 40 },
+    });
   });
 
   it('denies tool calls that need approval and reports them', async () => {
@@ -57,7 +88,11 @@ describe('headless mode', () => {
     const { agent } = makeAgent(provider, [shell], () => ({ decision: 'deny' }));
     const stderr = sink();
 
-    const result = await runHeadless(agent as any, 'deploy', { format: 'text', stdout: sink(), stderr });
+    const result = await runHeadless(agent as any, 'deploy', {
+      format: 'text',
+      stdout: sink(),
+      stderr,
+    });
 
     expect(stderr.value).toContain('[denied] shell-exec');
     expect(result.exitCode).toBe(0);
@@ -84,12 +119,18 @@ describe('headless mode', () => {
 
   it('returns a non-zero exit code on errors', async () => {
     const { agent } = makeAgent(new MockProvider([new Error('boom')]), []);
-    const result = await runHeadless(agent as any, 'x', { format: 'text', stdout: sink(), stderr: sink() });
+    const result = await runHeadless(agent as any, 'x', {
+      format: 'text',
+      stdout: sink(),
+      stderr: sink(),
+    });
     expect(result.exitCode).toBe(1);
   });
 
   it('appends piped stdin to the prompt', () => {
     expect(buildPrompt('explain', '')).toBe('explain');
-    expect(buildPrompt('explain', 'stack trace\n')).toBe('explain\n\n<stdin>\nstack trace\n</stdin>');
+    expect(buildPrompt('explain', 'stack trace\n')).toBe(
+      'explain\n\n<stdin>\nstack trace\n</stdin>'
+    );
   });
 });

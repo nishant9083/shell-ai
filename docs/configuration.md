@@ -26,7 +26,7 @@ You can also view and change settings in the app with `/config` (a picker), or w
   "think": true,
   "models": { "fast": "qwen3:4b", "embed": "nomic-embed-text" },
   "permissions": {
-    "mode": "default",
+    "mode": "auto",
     "allow": ["shell(npm test*)"],
     "deny": ["shell(git push*)"]
   },
@@ -48,9 +48,10 @@ You can also view and change settings in the app with `/config` (a picker), or w
 | `maxTokens` | `4096` | Maximum tokens per response |
 | `temperature` | `0.7` | Sampling temperature, 0–2 |
 | `think` | `true` | Let reasoning models think before answering. `false` is faster. |
-| `models.fast` | main model | A smaller model for conversation summaries and subagents |
+| `models.fast` | main model | A smaller model for conversation summaries, subagents and the `auto` mode reviewer |
 | `models.embed` | — | Embedding model (e.g. `nomic-embed-text`). Turns on the `semantic_search` tool. |
-| `permissions.mode` | `"default"` | Starting permission mode: `default`, `acceptEdits`, `plan` or `bypass` |
+| `visionModels` | `[]` | Models that can see images, by name or pattern, e.g. `["qwen2.5-vl*", "gemma-3-*"]`. Needed with `openai-compat`, since those servers don't report it. Ollama detects vision itself. |
+| `permissions.mode` | `"auto"` | Starting permission mode: `auto`, `manual`, `plan` or `bypass` (the old names `default` and `acceptEdits` mean `manual` and `auto`) |
 | `permissions.allow` / `permissions.deny` | `[]` | Permission rules; see [Tools and permissions](tools-and-permissions.md#rules) |
 | `theme` | `"dark"` | `dark`, `light`, `high-contrast` or `mono` |
 | `repoMap.enabled` | `true` | Include the repository map in the prompt |

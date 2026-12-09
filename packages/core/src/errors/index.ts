@@ -65,11 +65,17 @@ export class ModelNotFoundError extends ShellAIError {
 export class ContextOverflowError extends ShellAIError {
   constructor(cause?: unknown) {
     super('CONTEXT_OVERFLOW', 'The conversation no longer fits in the model context window', {
-      hint: 'Use /clear to start fresh, or raise contextWindow in ~/.shell-ai/config.json.',
-      retryable: true,
+      hint: 'Use /compact or /clear, or raise contextWindow in ~/.shell-ai/config.json.',
       cause,
     });
   }
+}
+
+/** Whether a server error message says the prompt did not fit the model's context. */
+export function isContextOverflowMessage(message: string): boolean {
+  return /context (length|window)|maximum context|too many tokens|prompt is too long|exceeds? (the )?(model'?s? )?(context|n_ctx)|n_ctx/i.test(
+    message
+  );
 }
 
 export class UserAbortError extends ShellAIError {

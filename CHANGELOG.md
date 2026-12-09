@@ -19,12 +19,13 @@ A rewrite of the agent, tools and terminal UI. See the [documentation](docs/READ
 
 ### Added
 - **Agent:** its own agent loop (LangChain/LangGraph removed) with streaming, retries, parallel read-only tools, loop detection and clean cancellation. Repair for broken tool calls from small models (lenient JSON, a text tool protocol for models without native tools, fuzzy tool names, type coercion).
-- **Models:** OpenAI-compatible servers (LM Studio, llama.cpp, vLLM) alongside Ollama. Model capability and context-length detection. Separate `models.fast` (summaries, subagents) and `models.embed` (semantic search).
-- **Permissions:** modes `default`, `acceptEdits`, `plan` and `bypass` (Shift+Tab cycles), allow/deny rules, "allow for this session".
+- **Models:** OpenAI-compatible servers (LM Studio, llama.cpp, vLLM) alongside Ollama. Model capability and context-length detection. Separate `models.fast` (summaries, subagents, the `auto` mode reviewer) and `models.embed` (semantic search). `visionModels` marks models that can see images on servers that don't report it.
+- **Permissions:** modes `auto` (the default: edits inside the project run, and a reviewer model approves routine commands and asks about risky ones), `manual`, `plan` and `bypass` (Shift+Tab cycles the first three), allow/deny rules, "allow for this session".
 - **Tools:**
   - New: `read_file`, `write_file`, `edit_file` (exact match), `multi_edit`, `list_dir`, `glob`, `grep` (ripgrep or built in), `shell` with a choice of shell and background jobs, `todo_write`, `web_fetch`, `repo_map`, `task` (subagents), `skill`, optional `semantic_search`.
+  - `read_file` also opens images (png, jpg, gif, webp) for models with vision.
   - Edits are refused for files the agent hasn't read or that changed since.
-- **Undo and scratch space:** checkpoints for every file change, with `/undo`; a per-session scratch folder.
+- **Undo and scratch space:** a checkpoint at the start of every message you send. `/undo` restores files to just before your last message, including changes made by subagents. A per-session scratch folder.
 - **Context and memory:**
   - Instruction files (`AGENTS.md`, `SHELLAI.md`); saved facts with search (`/memory`).
   - Automatic conversation compaction (`/compact`, `/context`), and a repository map in the prompt.
@@ -35,8 +36,8 @@ A rewrite of the agent, tools and terminal UI. See the [documentation](docs/READ
 - **Extensibility:**
   - MCP in the standard `mcpServers` format, with resources, prompts and `${VAR}` expansion; `shell-ai mcp add|list|get|remove`.
   - Custom slash commands from Markdown.
-  - Hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
-  - Subagents and skills, including a built-in `troubleshoot` skill that helps the agent recover when its own tool calls fail.
+  - Hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SubagentStop`).
+  - Subagents that run in the foreground or background and can be continued with `message_agent` or stopped with `stop_agent`, and skills, including a built-in `troubleshoot` skill that helps the agent recover when its own tool calls fail.
 - **Logging and setup:** structured JSONL logs with secret redaction, live config reload, and first-run model download.
 - **Evals:** `packages/evals` with verified benchmark tasks (`npm run eval -- --model <name>`). qwen3.5:9b passes all 9 runnable tasks (the Python task needs Python installed).
 - **Documentation:** new guides in `docs/` (getting started, usage, tools and permissions, configuration, extending, troubleshooting, architecture); README, CONTRIBUTING, TESTING and SECURITY rewritten for 2.0.

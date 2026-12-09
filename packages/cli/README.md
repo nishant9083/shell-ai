@@ -22,7 +22,7 @@ shell-ai                                   # interactive
 shell-ai --model qwen3:8b --url http://gpu-box:11434
 shell-ai --continue                        # continue the last session in this project
 sai -p "explain src/index.ts"              # headless, for scripts and CI
-sai -p "fix the failing test" --mode acceptEdits --allowed-tools "shell(npm test*)"
+sai -p "fix the failing test" --mode auto --allowed-tools "shell(npm test*)"
 shell-ai mcp add github -e GITHUB_TOKEN='${GITHUB_TOKEN}' -- npx -y @modelcontextprotocol/server-github
 ```
 

@@ -86,7 +86,8 @@ export interface AppConfig {
   apiKey?: string;
   /** Tool permission policy. */
   permissions?: {
-    mode?: 'default' | 'acceptEdits' | 'plan' | 'bypass';
+    /** manual, auto (default), plan or bypass. The pre-2.0 names default and acceptEdits still work. */
+    mode?: 'manual' | 'auto' | 'plan' | 'bypass' | 'default' | 'acceptEdits';
     /** Rules like `shell(npm test*)` or `web_fetch(https://docs.python.org/**)`. */
     allow?: string[];
     deny?: string[];
@@ -95,6 +96,11 @@ export interface AppConfig {
   think?: boolean;
   /** Optional smaller model for summaries and subagents (defaults to currentModel). */
   models?: { fast?: string; embed?: string };
+  /**
+   * Models that can see images, by name or glob pattern (e.g. `qwen2.5-vl*`). Needed for
+   * OpenAI-compatible servers, which do not report it; Ollama detects vision itself.
+   */
+  visionModels?: string[];
   /** User hooks (see extensions/hooks.ts). */
   hooks?: Partial<
     Record<

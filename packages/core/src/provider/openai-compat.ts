@@ -1,12 +1,21 @@
 import {
+  ContextOverflowError,
   ModelNotFoundError,
   ProviderUnavailableError,
   ShellAIError,
   UserAbortError,
   isAbortError,
+  isContextOverflowMessage,
 } from '../errors/index.js';
 
-import { ChatRequest, ModelInfo, Provider, ProviderMessage, StreamChunk } from './types.js';
+import {
+  ChatRequest,
+  ModelInfo,
+  Provider,
+  ProviderMessage,
+  StreamChunk,
+  imageDataUrl,
+} from './types.js';
 
 /**
  * Provider for servers exposing the OpenAI chat-completions API: LM Studio, llama.cpp
@@ -55,7 +64,7 @@ function toOpenAIMessage(message: ProviderMessage): Record<string, unknown> {
             { type: 'text', text: message.content },
             ...message.images.map(img => ({
               type: 'image_url',
-              image_url: { url: img.startsWith('data:') ? img : `data:image/png;base64,${img}` },
+              image_url: { url: imageDataUrl(img) },
             })),
           ],
         };
@@ -64,6 +73,39 @@ function toOpenAIMessage(message: ProviderMessage): Record<string, unknown> {
     default:
       return { role: message.role, content: message.content };
   }
+}
+
+/**
+ * OpenAI-style tool messages carry only text, and all of them must directly follow the
+ * assistant message that made the calls. Images that tools returned are therefore sent in
+ * one user message after that run of tool messages.
+ */
+export function toOpenAIMessages(messages: ProviderMessage[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  let pending: { name: string; image: string }[] = [];
+  const flush = () => {
+    if (pending.length === 0) return;
+    out.push({
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: `Image${pending.length === 1 ? '' : 's'} returned by ${[...new Set(pending.map(p => p.name))].join(', ')} above:`,
+        },
+        ...pending.map(p => ({ type: 'image_url', image_url: { url: imageDataUrl(p.image) } })),
+      ],
+    });
+    pending = [];
+  };
+  for (const message of messages) {
+    if (message.role !== 'tool') flush();
+    out.push(toOpenAIMessage(message));
+    if (message.role === 'tool' && message.images?.length) {
+      pending.push(...message.images.map(image => ({ name: message.toolName, image })));
+    }
+  }
+  flush();
+  return out;
 }
 
 /** Parse a Server-Sent Events byte stream into `data:` payloads. */
@@ -120,6 +162,8 @@ export class OpenAICompatProvider implements Provider {
     if (!response.ok) {
       const text = await response.text().catch(() => '');
       if (response.status === 404 && model) throw new ModelNotFoundError(model);
+      if ((response.status === 400 || response.status === 413) && isContextOverflowMessage(text))
+        throw new ContextOverflowError(text);
       throw new ShellAIError('PROVIDER_ERROR', `Model server error ${response.status}: ${text}`, {
         retryable: response.status >= 500 || response.status === 429,
       });
@@ -137,7 +181,7 @@ export class OpenAICompatProvider implements Provider {
           model: request.model,
           stream: true,
           stream_options: { include_usage: true },
-          messages: request.messages.map(toOpenAIMessage),
+          messages: toOpenAIMessages(request.messages),
           tools: request.tools?.length
             ? request.tools.map(tool => ({
                 type: 'function',

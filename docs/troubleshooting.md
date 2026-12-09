@@ -35,7 +35,7 @@ Each problem it finds comes with a suggested fix.
 - Ask for work in smaller steps, and let subagents (`task`) do wide searches.
 
 **It loops, repeating the same call**
-- Shell AI stops a turn after the same failing call repeats. Rephrase the request, or tell the agent what went wrong.
+- Shell AI stops a turn when the same call fails 3 times with the same arguments, or when the agent proposes a call that was denied 3 times. Rephrase the request, or tell the agent what went wrong or what to do instead.
 
 **It is slow**
 - `/trace` shows how long each model call and tool call took.
