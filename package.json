@@ -28,7 +28,7 @@
     "eval": "npm run eval --workspace @shell-ai/evals --"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.1.0",
+    "@changesets/cli": "^3.2.0",
     "@eslint/js": "^9.33.0",
     "@types/node": "^20.10.0",
     "@typescript-eslint/eslint-plugin": "^6.15.0",
@@ -37,15 +37,15 @@
     "eslint": "^8.56.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-import": "^2.29.1",
-    "eslint-plugin-prettier": "^5.1.2",
-    "eslint-plugin-unused-imports": "^4.1.4",
+    "eslint-plugin-prettier": "^5.5.7",
+    "eslint-plugin-unused-imports": "^4.4.1",
     "husky": "^8.0.3",
     "ink-testing-library": "^4.0.0",
     "lint-staged": "^15.2.0",
-    "prettier": "^3.1.1",
+    "prettier": "^3.10.3",
     "rimraf": "^5.0.5",
     "typescript": "^5.3.3",
-    "typescript-eslint": "^8.39.1",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^3.2.7"
   },
   "engines": {
